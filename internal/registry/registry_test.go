@@ -435,3 +435,20 @@ func TestHarvestAll_UnsupportedSearchStillReportsNotImplemented(t *testing.T) {
 		t.Errorf("IsNotImplemented(err) = false, want true (err = %v)", err)
 	}
 }
+
+// ARD v0.91 §5.3: a referral url is the complete search endpoint and is used
+// unchanged; New would append /search to the same url.
+func TestNewSearchEndpoint_UsesURLAsIs(t *testing.T) {
+	for _, u := range []string{
+		"https://finder.example/search",
+		"https://finder.example/api/v1/query",
+		"https://finder.example/api/",
+	} {
+		if got := NewSearchEndpoint(u, nil).searchURL(); got != u {
+			t.Errorf("NewSearchEndpoint(%q).searchURL() = %q, want unchanged", u, got)
+		}
+	}
+	if got := New("https://finder.example/api/v1/query", nil).searchURL(); got != "https://finder.example/api/v1/query/search" {
+		t.Errorf("New(base).searchURL() = %q, want /search appended", got)
+	}
+}

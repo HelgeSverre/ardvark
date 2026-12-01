@@ -631,11 +631,24 @@ func (s *Store) SaveArtifact(a *Artifact) error {
 	return nil
 }
 
+// RegistryByID returns the registries row with the given id, or an error
+// wrapping ErrNotFound.
+func (s *Store) RegistryByID(id uint) (*Registry, error) {
+	var r Registry
+	if err := s.DB.First(&r, id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, fmt.Errorf("store: registry %d: %w", id, ErrNotFound)
+		}
+		return nil, fmt.Errorf("store: looking up registry %d: %w", id, err)
+	}
+	return &r, nil
+}
+
 // SaveRegistry inserts a registry reference, or returns the existing row for
 // the same declaring entry/base URL/referral parent. A Registry row models a
 // relationship, not a harvest attempt; repeat fan-out must therefore reuse it.
 func (s *Store) SaveRegistry(r *Registry) error {
-	query := s.DB.Where("entry_id = ? AND base_url = ?", r.EntryID, r.BaseURL)
+	query := s.DB.Where("entry_id = ? AND base_url = ? AND search_endpoint = ?", r.EntryID, r.BaseURL, r.SearchEndpoint)
 	if r.ReferralSourceID == nil {
 		query = query.Where("referral_source_id IS NULL")
 	} else {

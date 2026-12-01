@@ -694,6 +694,15 @@ func (e *Engine) handleRegistryHarvest(ctx context.Context, item store.FrontierI
 	}
 
 	client := registry.New(item.URL, e.registryHTTPClient())
+	if known {
+		// A referral's url is the complete search endpoint (ARD v0.91
+		// §5.3); only a registry entry's url is a base URL.
+		if row, err := e.store.RegistryByID(*item.RegistryRowID); err != nil {
+			e.logger.Warn("crawler: registry row lookup failed, treating url as a base URL", "registry_id", *item.RegistryRowID, "error", err)
+		} else if row.SearchEndpoint {
+			client = registry.NewSearchEndpoint(item.URL, e.registryHTTPClient())
+		}
+	}
 	result, err := client.HarvestAll(ctx, registry.HarvestOptions{
 		PageLimit:  e.cfg.Registry.PageLimit,
 		Federation: federation,
@@ -769,6 +778,7 @@ func (e *Engine) handleRegistryHarvest(ctx context.Context, item store.FrontierI
 		refRow := &store.Registry{
 			EntryID:          entryID,
 			BaseURL:          ref.URL,
+			SearchEndpoint:   true,
 			HarvestStatus:    store.HarvestStatusPending,
 			ReferralSourceID: uintPtr(regRowID),
 		}

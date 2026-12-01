@@ -383,9 +383,15 @@ type Artifact struct {
 
 // Registry is an ARD registry discovered via a catalog entry.
 type Registry struct {
-	ID               uint   `gorm:"primarykey"`
-	EntryID          uint   `gorm:"index"`
-	BaseURL          string `gorm:"size:2048"`
+	ID      uint   `gorm:"primarykey"`
+	EntryID uint   `gorm:"index"`
+	BaseURL string `gorm:"size:2048"`
+	// SearchEndpoint reports that BaseURL is a complete search endpoint
+	// rather than a base URL. ARD v0.91 §5.3: the url of an
+	// application/ai-registry+json entry is a base URL to which a client
+	// appends /search, while the url of a RegistryReferral in a search
+	// response is already the search endpoint and MUST be used as-is.
+	SearchEndpoint   bool
 	LastHarvestedAt  *time.Time
 	HarvestStatus    string `gorm:"size:16"`
 	ReferralSourceID *uint  `gorm:"index"`

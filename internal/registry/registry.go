@@ -43,6 +43,9 @@ const maxResponseBytes = 10 << 20
 type Client struct {
 	baseURL    string
 	httpClient *http.Client
+	// endpoint reports that baseURL is already the complete search
+	// endpoint, so searchURL must not append DefaultSearchPath.
+	endpoint bool
 }
 
 // New returns a Client for the registry at baseURL (e.g.
@@ -53,6 +56,17 @@ func New(baseURL string, httpClient *http.Client) *Client {
 		httpClient = http.DefaultClient
 	}
 	return &Client{baseURL: baseURL, httpClient: httpClient}
+}
+
+// NewSearchEndpoint returns a Client for a registry whose complete search
+// endpoint is searchURL, used as-is. ARD v0.91 §5.3: the url of a
+// RegistryReferral in a search response is the referred registry's search
+// endpoint, and a client MUST NOT append /search to it. If httpClient is
+// nil, http.DefaultClient is used.
+func NewSearchEndpoint(searchURL string, httpClient *http.Client) *Client {
+	c := New(searchURL, httpClient)
+	c.endpoint = true
+	return c
 }
 
 // QueryFilter narrows a registry search. All fields are optional.
@@ -192,10 +206,14 @@ func (c *Client) Search(ctx context.Context, req SearchRequest) (*SearchResponse
 	return &out, nil
 }
 
-// searchURL returns the resolved /search endpoint URL for the registry's
-// base URL: a trailing slash is trimmed, and DefaultSearchPath is appended
-// unless the base URL's path already ends with it.
+// searchURL returns the resolved /search endpoint URL. A client built with
+// NewSearchEndpoint uses its URL unchanged. Otherwise the base URL has a
+// trailing slash trimmed and DefaultSearchPath appended, unless its path
+// already ends with it.
 func (c *Client) searchURL() string {
+	if c.endpoint {
+		return c.baseURL
+	}
 	base := strings.TrimSuffix(c.baseURL, "/")
 	if strings.HasSuffix(base, DefaultSearchPath) {
 		return base

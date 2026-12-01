@@ -2750,3 +2750,65 @@ func TestHandleHostProbe_NoHitStillRecordsNotFound(t *testing.T) {
 		t.Errorf("ARDStatus = %q, want %q", domain.ARDStatus, store.ARDStatusNotFound)
 	}
 }
+
+// ARD v0.91 §5.3: a referral's url is the referred registry's complete
+// search endpoint. The crawler records referral rows as SearchEndpoint and
+// then harvests the url as-is, without appending /search.
+func TestHandleRegistryHarvest_ReferralURLUsedAsSearchEndpoint(t *testing.T) {
+	var paths []string
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"results": []any{}, "referrals": []any{}})
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	referral := srv.URL + "/api/v1/query"
+	var parentPaths []string
+	parentMux := http.NewServeMux()
+	parentMux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		parentPaths = append(parentPaths, r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"results":   []any{},
+			"referrals": []map[string]any{{"identifier": "urn:air:peer.example:registry/public", "displayName": "Peer", "type": "application/ai-registry+json", "url": referral}},
+		})
+	})
+	parent := httptest.NewServer(parentMux)
+	defer parent.Close()
+
+	eng, st := newTestEngine(t, testCrawlerConfig())
+	reg := &store.Registry{BaseURL: parent.URL + "/registry", HarvestStatus: store.HarvestStatusPending}
+	if err := st.SaveRegistry(reg); err != nil {
+		t.Fatalf("SaveRegistry: %v", err)
+	}
+	if err := eng.handleRegistryHarvest(context.Background(), store.FrontierItem{
+		Kind: store.KindRegistryHarvest, URL: parent.URL + "/registry",
+		Host: strings.TrimPrefix(parent.URL, "http://"), RegistryRowID: &reg.ID,
+	}); err != nil {
+		t.Fatalf("handleRegistryHarvest(parent): %v", err)
+	}
+	if len(parentPaths) != 1 || parentPaths[0] != "/registry/search" {
+		t.Fatalf("parent registry paths = %v, want [/registry/search] (an entry url is a base URL)", parentPaths)
+	}
+
+	var refRow store.Registry
+	if err := st.DB.Where("base_url = ?", referral).First(&refRow).Error; err != nil {
+		t.Fatalf("referral registry row: %v", err)
+	}
+	if !refRow.SearchEndpoint {
+		t.Fatalf("referral row SearchEndpoint = false, want true")
+	}
+	var item store.FrontierItem
+	if err := st.DB.Where("kind = ? AND url = ?", store.KindRegistryHarvest, referral).First(&item).Error; err != nil {
+		t.Fatalf("referral frontier item: %v", err)
+	}
+	if err := eng.handleRegistryHarvest(context.Background(), item); err != nil {
+		t.Fatalf("handleRegistryHarvest(referral): %v", err)
+	}
+	if len(paths) != 1 || paths[0] != "/api/v1/query" {
+		t.Fatalf("referred registry paths = %v, want [/api/v1/query]", paths)
+	}
+}

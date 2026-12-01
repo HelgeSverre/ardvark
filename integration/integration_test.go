@@ -216,12 +216,14 @@ func TestHappyPath_FullDiscoveryChain(t *testing.T) {
 					URL:         "https://registry.example/two.json",
 				}},
 			},
+			// ARD v0.91 §5.3: a referral's url is the referred registry's
+			// complete search endpoint, used as-is by the client.
 			Referrals: []ard.Entry{
 				{
 					Identifier:  "urn:air:registry2.example:root",
 					DisplayName: "Registry Two",
 					Type:        "application/ai-registry+json",
-					URL:         registry2.URL,
+					URL:         registry2.URL + "/search",
 				},
 			},
 		})
@@ -395,8 +397,12 @@ func TestHappyPath_FullDiscoveryChain(t *testing.T) {
 	if referralReg.ReferralSourceID == nil || *referralReg.ReferralSourceID != mainReg.ID {
 		t.Fatalf("expected referral registry's referral_source_id = %d, got %v", mainReg.ID, referralReg.ReferralSourceID)
 	}
-	if referralReg.BaseURL != registry2.URL {
-		t.Errorf("expected referral registry base_url %q, got %q", registry2.URL, referralReg.BaseURL)
+	if referralReg.BaseURL != registry2.URL+"/search" || !referralReg.SearchEndpoint {
+		t.Errorf("expected referral registry base_url %q as a search endpoint, got %q (search_endpoint=%v)",
+			registry2.URL+"/search", referralReg.BaseURL, referralReg.SearchEndpoint)
+	}
+	if mainReg.SearchEndpoint {
+		t.Errorf("main registry comes from an entry url, which is a base URL; got search_endpoint=true")
 	}
 
 	// -- catalog entries, source=registry: 2 (main, across 2 pages) + 1
