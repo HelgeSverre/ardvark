@@ -6,6 +6,114 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-01
+
+ARD v0.91 support. ardvark now verifies against the published v0.91 entry
+schema (`ards-project/ard-spec` commit `03063a3`) instead of the predecessor
+`ai-catalog.schema.json`.
+
+### Added
+
+- **v0.91 verification** — documents are validated as an `ArdManifest` and
+  each entry as an `ArdEntry` from the vendored `ard-entry.schema.json`. A
+  manifest needs only `entries`; `specVersion`, `host`, and other top-level
+  members are ignored, as §5.1 requires.
+- **`entry.trust_identity` check (error)** — an entry with a `trustManifest`
+  must carry `identity` (§4.5). The published schema spells the property
+  `TrustManifest`, so it never enforces this; ardvark checks it in code, as
+  the upstream conformance tool does.
+- **In-page ARD entries** — standalone entry nodes in
+  `<script type="application/ld+json">` are ingested (§5.1). A node counts
+  when it has a `urn:air:`/`urn:ai:` identifier with `type` and `url` or
+  `data`, or carries the ARD base context. Manifests without `specVersion`
+  are recognized too.
+- **Media types from §3.3** — `application/agent-card+json` (kind `agent`)
+  and `application/agent-plugins+zip`/`+gzip` (kind `plugin`).
+- `urn_kind` in entry JSON output (`search`, `get`, MCP), and the
+  `catalog_entries.urn_kind` and `registries.search_endpoint` columns.
+- `just sync-schema <ref>` fetches all five spec files at a given ref.
+- **Registry harvest through `GET /agents`** — the optional list endpoint
+  (§5.3.4) is paged before Search when a registry offers it, giving a
+  deterministic listing. Results from both are de-duplicated by identifier.
+- Six hosts in `seeds/adopters.txt`, found in the `ards-project`
+  repositories and verified live: `ora.ai`, `desvela.dev`, `desvela.ai`,
+  `nevermined.app`, `huggingface-hf-discover.hf.space`, and
+  `ai-catalog.outshift.io`. The list is regrouped by current verdict.
+
+### Changed
+
+- **URN grammar** — identifiers follow ARD v0.91 Appendix C:
+  `urn:air:<publisher>:<name>[:<kind>]`. `<name>` may contain `/`; more
+  than three components after `urn:air:` is invalid. The former
+  `urn:air:acme.com:finance:trader` is now name `finance` and kind `trader`.
+  The legacy `urn:ai:` NID is still accepted in lenient mode.
+- **`identifier.unique`** compares identifiers as exact, case-sensitive
+  strings (Appendix C), so `urn:air:Example.com:a` and
+  `urn:air:example.com:a` are no longer reported as duplicates.
+- **`entry.media_type`** passes for any well-formed `application/*`
+  extension type (§3.3 accepts any valid media type; the upstream
+  conformance tool reports these as informational). It warns only for a
+  malformed type or an unrecognized non-`application` type.
+- **`queries.count`** is a warning in strict mode too: the v0.91 schema no
+  longer constrains the number of `representativeQueries`.
+- **Registry referrals** — a referral's `url` is used as the complete search
+  endpoint, without appending `/search` (§5.3). A registry entry's `url`
+  is still a base URL.
+- ardvark.no's own manifest uses `<name>:<kind>` identifiers,
+  `application/agent-skills+md`, and the ARD base context on each entry.
+- Vendored `ard.cddl`, `ard.openapi.yaml`, and `ai-catalog.schema.json`
+  updated to the same commit; `ard.context.jsonld` added.
+
+### Fixed
+
+- **Registry harvests failed on every live ARD registry.** The harvester
+  sent an empty `query.text`, which §5.3.2 forbids; desvela, ora, and
+  nevermined answered 400 and Hugging Face 500. Search now sends
+  `"agent"`. A live crawl of the seed list now harvests all of them with
+  no errors.
+
+### Removed
+
+- The `catalog.spec_version` check.
+- `urn_namespace` from entry JSON output. Use `urn_name` and `urn_kind`.
+
+### Upgrading
+
+- **Automatic migration on first open (all backends).** AutoMigrate adds
+  `catalog_entries.urn_kind` and `registries.search_endpoint`, and widens
+  `catalog_entries.urn_name` to 512 characters. Then ardvark recomputes
+  `urn_name` and `urn_kind` for every stored entry from its `urn` column,
+  once, under the schema-migration lock. The time is proportional to the
+  number of stored entries. Identifiers the new grammar rejects get empty
+  parts. The old `urn_namespace` column stays in place, unused.
+- **Stored verdicts are not recomputed automatically.** Run
+  `ardvark verify --stored` to re-verify stored catalogs under the v0.91
+  rules. Expect: manifests without `specVersion` (or with a value other
+  than `"1.0"`) to become valid; identifiers with four or more components
+  to become invalid; entries with a `trustManifest` but no `identity` to
+  become invalid; `application/*` extension types to stop warning.
+- **Scripts reading entry JSON** must switch from `urn_namespace` to
+  `urn_kind`, and expect `urn_name` to hold the v0.91 `<name>`.
+- **Scripts matching check IDs** must drop `catalog.spec_version` and can
+  expect `entry.trust_identity`.
+
+### Known limitations
+
+- Entries are not expanded with the ARD base context. `@context` and
+  namespaced terms are preserved verbatim, but not resolved to IRIs.
+- The §4.5.1 publisher-authority binding is not verified. The spec leaves
+  the extraction of a domain from `trustManifest.identity` to the trust
+  framework; ardvark only checks that `identity` is present.
+- The Appendix C rule that `@id` and `identifier` denote the same resource
+  is not checked; the spec gives no algorithm.
+- Registry rows saved from referrals before 0.8.0 have
+  `search_endpoint = false` and are still harvested with `/search`
+  appended.
+- On a registry without `GET /agents`, the harvest is whatever Search
+  returns for the text `"agent"` within `registry.pageLimit` pages: a
+  relevance-ranked sample, not a full export.
+- DNS Service Binding discovery (§5.1) is still not implemented.
+
 ## [0.7.1] - 2026-12-01
 
 ### Added
@@ -413,7 +521,8 @@ First release.
   with live per-host result rows and a JSON config validated with friendly
   error messages.
 
-[Unreleased]: https://github.com/helgesverre/ardvark/compare/v0.7.1...HEAD
+[Unreleased]: https://github.com/helgesverre/ardvark/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/helgesverre/ardvark/compare/v0.7.1...v0.8.0
 [0.7.1]: https://github.com/helgesverre/ardvark/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/helgesverre/ardvark/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/helgesverre/ardvark/compare/v0.5.0...v0.6.0
