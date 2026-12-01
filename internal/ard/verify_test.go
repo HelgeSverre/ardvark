@@ -679,7 +679,9 @@ func TestVerify_MediaType_KnownFamiliesNoWarning(t *testing.T) {
 	raw := []byte(`{"specVersion":"1.0","host":{"displayName":"H"},"entries":[
 		{"identifier":"urn:air:example.com:skills:s","displayName":"S","type":"application/agent-skills+md","url":"https://example.com/s.md"},
 		{"identifier":"urn:air:example.com:arch:a","displayName":"A","type":"application/ai-skill-archive+gzip","url":"https://example.com/a.tar.gz"},
-		{"identifier":"urn:air:example.com:api:o","displayName":"O","type":"application/vnd.oai.openapi","url":"https://example.com/o.yaml"}
+		{"identifier":"urn:air:example.com:api:o","displayName":"O","type":"application/vnd.oai.openapi","url":"https://example.com/o.yaml"},
+		{"identifier":"urn:air:example.com:api:json","displayName":"OpenAPI JSON","type":"application/openapi+json","url":"https://example.com/openapi.json"},
+		{"identifier":"urn:air:example.com:api:yaml","displayName":"OpenAPI YAML","type":"application/openapi+yaml","url":"https://example.com/openapi.yaml"}
 	]}`)
 	report := Verify(raw, "example.com")
 	for _, c := range report.Checks {
