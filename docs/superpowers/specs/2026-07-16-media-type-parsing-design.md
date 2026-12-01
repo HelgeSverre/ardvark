@@ -175,7 +175,7 @@ func (m MediaType) Profile() string // Params["profile"]
 | A2AAgent | `application/a2a-agent-card`, `application/a2a-agent` |
 | Catalog *(pointer)* | `application/ai-catalog` |
 | Registry *(pointer)* | `application/ai-registry` |
-| Generic | `application/json`, `application/vnd.oai.openapi`, `application/linkset`, `text/markdown`, `text/plain`, `text/html` |
+| Generic | `application/json`, `application/openapi`, `application/vnd.oai.openapi`, `application/linkset`, `text/markdown`, `text/plain`, `text/html` |
 | Unknown | everything else |
 
 `Format` — first match wins:
