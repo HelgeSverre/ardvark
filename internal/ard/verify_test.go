@@ -1261,3 +1261,32 @@ func TestTrustIdentity_RoundTrip(t *testing.T) {
 		t.Errorf("zero TrustManifest marshals to %s, want {\"identity\":\"\"}", b)
 	}
 }
+
+// A type mismatch in one entry must not drop the entries after it. Go
+// 1.26's encoding/json stops decoding the array at that entry; Go 1.27
+// continues. DecodeCatalogPartial must give all three entries on both.
+func TestDecodeCatalogPartial_KeepsLaterEntries(t *testing.T) {
+	raw := []byte(`{"entries":[
+		{"identifier":"urn:air:example.com:a"},
+		{"identifier":"urn:air:example.com:b","tags":"not-an-array"},
+		{"identifier":"urn:air:example.com:c"}]}`)
+	c, ok := DecodeCatalogPartial(raw)
+	if !ok {
+		t.Fatal("DecodeCatalogPartial: ok = false, want true on a type mismatch")
+	}
+	var got []string
+	for _, e := range c.Entries {
+		got = append(got, e.Identifier)
+	}
+	want := []string{"urn:air:example.com:a", "urn:air:example.com:b", "urn:air:example.com:c"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("identifiers = %v, want %v", got, want)
+	}
+
+	if _, ok := DecodeCatalogPartial([]byte(`{"entries":`)); ok {
+		t.Fatal("DecodeCatalogPartial(truncated JSON): ok = true, want false")
+	}
+	if c, ok := DecodeCatalogPartial([]byte(`{"entries":"nope","host":{"displayName":"H"}}`)); !ok || len(c.Entries) != 0 {
+		t.Fatalf("entries of wrong type: ok=%v entries=%d, want true and 0", ok, len(c.Entries))
+	}
+}

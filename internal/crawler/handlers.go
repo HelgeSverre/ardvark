@@ -362,8 +362,9 @@ func fetchErrorDetail(err error) string {
 func (e *Engine) processCatalog(ctx context.Context, raw []byte, contentHash, host, sourceURL string, parentCatalogID *uint, probeMethod string, depth int, transportChecks []ard.Check) error {
 	report := ard.Verify(raw, host).MergeChecks(transportChecks)
 
-	var parsed ard.Catalog
-	_ = json.Unmarshal(raw, &parsed) // best-effort; parse failures are already captured in report.Checks
+	// Best effort: parse failures are already captured in report.Checks.
+	// On a non-JSON document parsed is empty.
+	parsed, _ := ard.DecodeCatalogPartial(raw)
 
 	domain, err := e.store.UpsertDomain(host, store.DiscoverySourceCatalogRef)
 	if err != nil {

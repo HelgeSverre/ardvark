@@ -32,6 +32,11 @@ string, and adds a warning for them ahead of the upstream schema fix.
   semantic checks on the partly decoded catalog after a type mismatch, and
   `Entry.UnmarshalJSON` keeps the fields it could decode. Schema validation
   still reports the mismatch.
+- **The crawler dropped entries after a type mismatch.** Go 1.26's
+  `encoding/json` stops decoding the `entries` array at the first entry with
+  a wrong-typed field, so the crawler stored only the entries before it.
+  `verify` and the crawler now share `ard.DecodeCatalogPartial`, which
+  decodes each entry on its own after a mismatch.
 
 ### Upgrading
 

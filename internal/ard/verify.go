@@ -244,14 +244,48 @@ func verify(raw []byte, servingDomain string, strict bool) Report {
 	// checks still run on that partial result, because skipping them would
 	// hide duplicate identifiers and other defects the schema cannot see.
 	// The mismatch itself is reported by schema validation.
-	var catalog Catalog
-	var typeErr *json.UnmarshalTypeError
-	if err := json.Unmarshal(raw, &catalog); err == nil || errors.As(err, &typeErr) {
+	if catalog, ok := DecodeCatalogPartial(raw); ok {
 		report.Checks = append(report.Checks, semanticChecks(catalog, servingDomain, schemaFailed(schemaChecks))...)
 	}
 
 	report.Verdict = rollUp(report.Checks)
 	return report
+}
+
+// DecodeCatalogPartial decodes raw into a Catalog. On success it returns
+// the catalog and true. On a JSON type mismatch it still returns true, with
+// every entry decoded as far as possible. On any other error it returns
+// false.
+//
+// Entries are decoded one at a time after a mismatch because Go 1.26's
+// encoding/json stops decoding an array at the first element whose
+// UnmarshalJSON returns an error, which would drop every entry after it.
+// Go 1.27 continues; this function gives the same result on both. verify
+// and the crawler both use it, so neither drops entries after a mismatch.
+func DecodeCatalogPartial(raw []byte) (Catalog, bool) {
+	var c Catalog
+	err := json.Unmarshal(raw, &c)
+	if err == nil {
+		return c, true
+	}
+	var typeErr *json.UnmarshalTypeError
+	if !errors.As(err, &typeErr) {
+		return c, false
+	}
+	var doc struct {
+		Entries []json.RawMessage `json:"entries"`
+	}
+	if json.Unmarshal(raw, &doc) != nil {
+		// "entries" itself has the wrong type; keep what decoded.
+		return c, true
+	}
+	c.Entries = make([]Entry, len(doc.Entries))
+	for i, r := range doc.Entries {
+		// Entry.UnmarshalJSON keeps the decoded fields on a type
+		// mismatch; schema validation reports the mismatch itself.
+		_ = json.Unmarshal(r, &c.Entries[i])
+	}
+	return c, true
 }
 
 // schemaFailed reports whether any error-severity JSON Schema validation
