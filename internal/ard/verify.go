@@ -4,6 +4,7 @@ import (
 	"bytes"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -236,8 +237,16 @@ func verify(raw []byte, servingDomain string, strict bool) Report {
 	// count, media type). See checkSchemaFailed docs for why we don't just
 	// skip semantic checks outright: they still catch real, distinct issues
 	// even on an otherwise-invalid catalog.
+	//
+	// A JSON type mismatch (for example a string where the Go type expects
+	// an array) does not stop encoding/json: it decodes the rest of the
+	// document and returns the first *json.UnmarshalTypeError. Semantic
+	// checks still run on that partial result, because skipping them would
+	// hide duplicate identifiers and other defects the schema cannot see.
+	// The mismatch itself is reported by schema validation.
 	var catalog Catalog
-	if err := json.Unmarshal(raw, &catalog); err == nil {
+	var typeErr *json.UnmarshalTypeError
+	if err := json.Unmarshal(raw, &catalog); err == nil || errors.As(err, &typeErr) {
 		report.Checks = append(report.Checks, semanticChecks(catalog, servingDomain, schemaFailed(schemaChecks))...)
 	}
 
@@ -518,7 +527,8 @@ func schemaEntryRef(instanceLocation string, raw []byte) (string, int) {
 // so the same defect isn't reported twice. Checks that find genuinely
 // additional problems the schema cannot express (duplicate identifiers,
 // publisher/domain mismatch, representativeQueries count, unrecognized
-// media type, missing trustManifest.identity) still run regardless.
+// media type, missing or non-string trustManifest.identity) still run
+// regardless.
 func semanticChecks(c Catalog, servingDomain string, schemaFailed bool) []Check {
 	checks := []Check{
 		checkIdentifierUnique(c),
@@ -556,7 +566,11 @@ func semanticChecks(c Catalog, servingDomain string, schemaFailed bool) []Check 
 		}
 		checks = append(checks, checkMediaType(e, mt, subject))
 		if e.TrustManifest != nil {
-			checks = append(checks, checkTrustIdentity(e, subject))
+			c := checkTrustIdentity(e, subject)
+			checks = append(checks, c)
+			if c.Passed {
+				checks = append(checks, checkTrustIdentityType(e, subject))
+			}
 		}
 
 		for j := entryStart; j < len(checks); j++ {
@@ -737,12 +751,48 @@ func checkMediaType(e Entry, mt mediatype.MediaType, subject string) Check {
 // cannot enforce this: it declares the property as "TrustManifest" while the
 // spec text, the base context and published entries use "trustManifest", so
 // its required:["identity"] never applies. The upstream conformance tool
-// checks it in code the same way.
+// checks it in code the same way. Any non-null value passes here; the type
+// is checked by checkTrustIdentityType.
 func checkTrustIdentity(e Entry, subject string) Check {
-	passed := strings.TrimSpace(e.TrustManifest.Identity) != ""
-	return newCheck("entry.trust_identity", SeverityError, subject, passed,
-		fmt.Sprintf("trustManifest.identity is %q", e.TrustManifest.Identity),
+	id := e.TrustManifest.Identity
+	return newCheck("entry.trust_identity", SeverityError, subject, id.Present(),
+		fmt.Sprintf("trustManifest.identity is %s", id.Raw()),
 		"trustManifest is present but has no identity; ARD requires trustManifest.identity")
+}
+
+// checkTrustIdentityType: entry.trust_identity_type (warning) — the schema
+// defines trustManifest.identity as a string (§4.5, $defs/TrustManifest).
+// Because of the property-name bug described at checkTrustIdentity, the
+// vendored schema does not apply that type either. ard-spec PR #116 fixes
+// the name; after that, a non-string identity fails schema validation. This
+// check warns publishers before then. It runs only when checkTrustIdentity
+// passes, so one defect gives one failed row.
+func checkTrustIdentityType(e Entry, subject string) Check {
+	id := e.TrustManifest.Identity
+	_, isString := id.String()
+	return newCheck("entry.trust_identity_type", SeverityWarning, subject, isString,
+		"trustManifest.identity is a string",
+		fmt.Sprintf("trustManifest.identity is %s, not a string; the ARD schema requires a string identifier (SPIFFE ID, DID, or HTTPS URI)", jsonKind(id.Raw())))
+}
+
+// jsonKind names the JSON type of raw for messages: "an object", "an
+// array", "a number", "a boolean", or "a value".
+func jsonKind(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "a value"
+	}
+	switch raw[0] {
+	case '{':
+		return "an object"
+	case '[':
+		return "an array"
+	case 't', 'f':
+		return "a boolean"
+	case '-', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9':
+		return "a number"
+	}
+	return "a value"
 }
 
 // rollUp derives the overall verdict: any failed error-severity check wins

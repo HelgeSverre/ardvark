@@ -5,6 +5,7 @@ package ard
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -69,24 +70,83 @@ func (e *Entry) UnmarshalJSON(data []byte) error {
 	// entryFields drops the method set, so unmarshaling into it does not
 	// recurse back into this function.
 	type entryFields Entry
+	//
+	// On a JSON type mismatch, encoding/json still decodes the other fields
+	// and returns *json.UnmarshalTypeError. Keep that partial result, as
+	// plain encoding/json does, so a caller that tolerates type errors (see
+	// verify) still sees the identifier and other fields. Return the error
+	// either way.
 	var fields entryFields
-	if err := json.Unmarshal(data, &fields); err != nil {
+	err := json.Unmarshal(data, &fields)
+	var typeErr *json.UnmarshalTypeError
+	if err != nil && !errors.As(err, &typeErr) {
 		return err
 	}
 	*e = Entry(fields)
 	e.Raw = append(json.RawMessage(nil), data...)
-	return nil
+	return err
 }
 
 // TrustManifest carries verbatim trust/attestation data for a host or entry.
 // Cryptographic verification is out of scope for v1; data is stored as-is.
 type TrustManifest struct {
-	Identity     string           `json:"identity"`
+	Identity     TrustIdentity    `json:"identity"`
 	IdentityType string           `json:"identityType,omitempty"`
 	TrustSchema  *TrustSchema     `json:"trustSchema,omitempty"`
 	Attestations []Attestation    `json:"attestations,omitempty"`
 	Provenance   []ProvenanceLink `json:"provenance,omitempty"`
 	Signature    string           `json:"signature,omitempty"`
+}
+
+// TrustIdentity holds trustManifest.identity as the raw JSON value. The
+// schema requires a string, but published manifests also use objects. A
+// plain string field would make decoding the whole Catalog fail on those,
+// which would skip every semantic check and lose the value on storage.
+type TrustIdentity struct {
+	raw json.RawMessage
+}
+
+// NewTrustIdentity returns a TrustIdentity holding the string s.
+func NewTrustIdentity(s string) TrustIdentity {
+	b, _ := json.Marshal(s)
+	return TrustIdentity{raw: b}
+}
+
+// String returns the identity and true when it is a JSON string. It
+// returns "" and false when the identity is absent, null, or another JSON
+// type.
+func (t TrustIdentity) String() (string, bool) {
+	var s string
+	if len(t.raw) == 0 || json.Unmarshal(t.raw, &s) != nil {
+		return "", false
+	}
+	return s, true
+}
+
+// Present reports whether the identity has a value: a non-blank string,
+// or any JSON value other than null.
+func (t TrustIdentity) Present() bool {
+	if s, ok := t.String(); ok {
+		return strings.TrimSpace(s) != ""
+	}
+	return len(t.raw) > 0 && string(t.raw) != "null"
+}
+
+// Raw returns the identity's JSON text, or "" when it is absent.
+func (t TrustIdentity) Raw() string { return string(t.raw) }
+
+// UnmarshalJSON stores any JSON value verbatim.
+func (t *TrustIdentity) UnmarshalJSON(b []byte) error {
+	t.raw = append(t.raw[:0], b...)
+	return nil
+}
+
+// MarshalJSON writes the stored value verbatim, or "" when it is absent.
+func (t TrustIdentity) MarshalJSON() ([]byte, error) {
+	if len(t.raw) == 0 {
+		return []byte(`""`), nil
+	}
+	return t.raw, nil
 }
 
 // TrustSchema describes the trust framework applied to the artifact.

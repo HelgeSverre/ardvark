@@ -1138,8 +1138,126 @@ func TestVerify_TrustManifestIdentity(t *testing.T) {
 		t.Fatalf("identity present: Verdict = %q, want %q", present.Verdict, VerdictValid)
 	}
 
+	if c, ok := checkByID(present.Checks, "entry.trust_identity_type", ""); !ok || !c.Passed {
+		t.Fatalf("string identity: entry.trust_identity_type = %+v (found %v), want passed", c, ok)
+	}
+
+	null := Verify(doc(`{"identity":null}`), "example.com")
+	if c, ok := checkByID(null.Checks, "entry.trust_identity", ""); !ok || c.Passed {
+		t.Fatalf("null identity: entry.trust_identity = %+v (found %v), want failed", c, ok)
+	}
+	if c, ok := checkByID(null.Checks, "entry.trust_identity_type", ""); ok {
+		t.Fatalf("null identity: unexpected entry.trust_identity_type %+v (one defect, one row)", c)
+	}
+
 	absent := Verify(doc(`null`), "example.com")
 	if c, ok := checkByID(absent.Checks, "entry.trust_identity", ""); ok {
 		t.Fatalf("no trustManifest: unexpected entry.trust_identity %+v", c)
+	}
+}
+
+// A non-string trustManifest.identity is present (so entry.trust_identity
+// passes) but has the wrong type for the schema, which ard-spec PR #116 will
+// start enforcing. It must warn, in both modes, and must not stop the other
+// semantic checks from running.
+func TestVerify_TrustManifestIdentityType(t *testing.T) {
+	doc := func(identity string) []byte {
+		return []byte(`{"entries":[
+			{"identifier":"urn:air:example.com:a","displayName":"A",
+			 "type":"application/mcp-server-card+json","url":"https://example.com/a.json",
+			 "representativeQueries":["one","two"],"trustManifest":{"identity":` + identity + `}},
+			{"identifier":"urn:air:example.com:a","displayName":"Duplicate",
+			 "type":"application/mcp-server-card+json","url":"https://example.com/b.json",
+			 "representativeQueries":["one","two"]}]}`)
+	}
+	cases := []struct {
+		identity, kind string
+	}{
+		{`{"spiffe":"spiffe://example.com/a"}`, "an object"},
+		{`["spiffe://example.com/a"]`, "an array"},
+		{`42`, "a number"},
+		{`true`, "a boolean"},
+	}
+	for _, tc := range cases {
+		for _, mode := range []struct {
+			name   string
+			verify func([]byte, string) Report
+		}{{"lenient", Verify}, {"strict", VerifyStrict}} {
+			r := mode.verify(doc(tc.identity), "example.com")
+			if c, ok := checkByID(r.Checks, "entry.trust_identity", ""); !ok || !c.Passed {
+				t.Errorf("%s %s: entry.trust_identity = %+v (found %v), want passed", mode.name, tc.kind, c, ok)
+			}
+			c, ok := checkByID(r.Checks, "entry.trust_identity_type", "")
+			if !ok || c.Passed || c.Severity != SeverityWarning || c.EntryIndex != 0 {
+				t.Errorf("%s %s: entry.trust_identity_type = %+v (found %v), want failed warning on entry 0", mode.name, tc.kind, c, ok)
+			} else if !strings.Contains(c.Message, tc.kind) {
+				t.Errorf("%s %s: message %q does not name the JSON type", mode.name, tc.kind, c.Message)
+			}
+			// Regression: a string-typed Go field made the Catalog decode
+			// fail here, which skipped every semantic check and rolled the
+			// document up to "valid".
+			if c, ok := checkByID(r.Checks, "identifier.unique", ""); !ok || c.Passed {
+				t.Errorf("%s %s: identifier.unique = %+v (found %v), want failed", mode.name, tc.kind, c, ok)
+			}
+			if r.Verdict != VerdictInvalid {
+				t.Errorf("%s %s: Verdict = %q, want %q", mode.name, tc.kind, r.Verdict, VerdictInvalid)
+			}
+		}
+	}
+
+	single := Verify([]byte(`{"entries":[{"identifier":"urn:air:example.com:a","displayName":"A",
+		"type":"application/mcp-server-card+json","url":"https://example.com/a.json",
+		"representativeQueries":["one","two"],"trustManifest":{"identity":{"did":"did:web:example.com"}}}]}`), "example.com")
+	if single.Verdict != VerdictValidWithWarnings {
+		t.Fatalf("object identity alone: Verdict = %q, want %q", single.Verdict, VerdictValidWithWarnings)
+	}
+}
+
+// A JSON type mismatch the schema reports (tags as a string) must not stop
+// the semantic checks: encoding/json decodes the rest of the document, and
+// duplicate identifiers are only found by identifier.unique.
+func TestVerify_TypeMismatchKeepsSemanticChecks(t *testing.T) {
+	raw := []byte(`{"entries":[
+		{"identifier":"urn:air:example.com:a","displayName":"A","tags":"not-an-array",
+		 "type":"application/mcp-server-card+json","url":"https://example.com/a.json",
+		 "representativeQueries":["one","two"]},
+		{"identifier":"urn:air:example.com:a","displayName":"B",
+		 "type":"application/mcp-server-card+json","url":"https://example.com/b.json",
+		 "representativeQueries":["one","two"]}]}`)
+	r := Verify(raw, "example.com")
+	if c, ok := checkByID(r.Checks, "schema.validation", ""); !ok || c.Passed {
+		t.Fatalf("schema.validation = %+v (found %v), want failed", c, ok)
+	}
+	if c, ok := checkByID(r.Checks, "identifier.unique", ""); !ok || c.Passed {
+		t.Fatalf("identifier.unique = %+v (found %v), want failed", c, ok)
+	}
+}
+
+// The crawler stores the trust manifest by re-marshaling the decoded value,
+// so the identity must round-trip verbatim whatever its JSON type.
+func TestTrustIdentity_RoundTrip(t *testing.T) {
+	for _, in := range []string{
+		`{"identity":"https://example.com"}`,
+		`{"identity":{"spiffe":"spiffe://example.com/a"}}`,
+		`{"identity":42}`,
+		`{"identity":null}`,
+	} {
+		var tm TrustManifest
+		if err := json.Unmarshal([]byte(in), &tm); err != nil {
+			t.Fatalf("Unmarshal(%s): %v", in, err)
+		}
+		out, err := json.Marshal(tm)
+		if err != nil {
+			t.Fatalf("Marshal(%s): %v", in, err)
+		}
+		if string(out) != in {
+			t.Errorf("round trip: got %s, want %s", out, in)
+		}
+	}
+	if s, ok := NewTrustIdentity("did:web:example.com").String(); !ok || s != "did:web:example.com" {
+		t.Errorf("NewTrustIdentity: String() = %q, %v", s, ok)
+	}
+	if b, _ := json.Marshal(TrustManifest{}); string(b) != `{"identity":""}` {
+		t.Errorf("zero TrustManifest marshals to %s, want {\"identity\":\"\"}", b)
 	}
 }
