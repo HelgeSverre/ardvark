@@ -1,6 +1,6 @@
-// Package registry implements a client for the ARD registry POST /search
-// API: querying a registry, paginating through results, and harvesting the
-// full contents of a registry (results + referrals) for a bounded number of
+// Package registry implements a client for the ARD registry API (ARD v0.91
+// §5.3): POST /search, the optional GET /agents list, pagination, and
+// harvesting a registry's entries and referrals for a bounded number of
 // pages.
 package registry
 
@@ -12,6 +12,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/helgesverre/ardvark/internal/ard"
@@ -22,6 +24,20 @@ import (
 // DefaultSearchPath (a trailing slash on the base URL is ignored either
 // way), in which case the base URL is used as-is.
 const DefaultSearchPath = "/search"
+
+// DefaultListPath is appended to a registry's base URL to form the optional
+// GET /agents list endpoint (ARD v0.91 §5.3.4).
+const DefaultListPath = "/agents"
+
+// DefaultHarvestQueryText is the query text HarvestAll sends when
+// HarvestOptions.QueryText is empty. ARD v0.91 §5.3.2 makes text required
+// for Search, and live registries reject an empty string with 400 (or 500),
+// so a harvest must send some text. A broad term surfaces as much as the
+// registry's relevance cutoff allows.
+const DefaultHarvestQueryText = "agent"
+
+// maxListPageSize is the largest pageSize GET /agents accepts (§5.3.4).
+const maxListPageSize = 100
 
 // SearchRequest.Federation values.
 const (
@@ -221,11 +237,95 @@ func (c *Client) searchURL() string {
 	return base + DefaultSearchPath
 }
 
+// ListResponse is the body of a GET /agents response (ARD v0.91 §5.3.4).
+// Items are result entries: only identifier is guaranteed.
+type ListResponse struct {
+	Items     []Result `json:"items"`
+	Total     int      `json:"total,omitempty"`
+	PageToken string   `json:"pageToken,omitempty"`
+}
+
+// listURL returns the GET /agents URL for the registry, or "" when it
+// cannot be derived. The list endpoint sits next to /search under the base
+// URL, so a URL whose path ends in DefaultSearchPath (a referral endpoint,
+// or an entry url that already names the search endpoint) has that suffix
+// replaced. A referral endpoint with any other path gives no base URL.
+func (c *Client) listURL() string {
+	base := strings.TrimSuffix(c.baseURL, "/")
+	if strings.HasSuffix(base, DefaultSearchPath) {
+		return strings.TrimSuffix(base, DefaultSearchPath) + DefaultListPath
+	}
+	if c.endpoint {
+		return ""
+	}
+	return base + DefaultListPath
+}
+
+// List issues a single GET /agents request. The endpoint is optional in the
+// spec; a registry without it answers 404, 405, or 501, which List returns
+// as a *StatusError (see IsListUnsupported).
+func (c *Client) List(ctx context.Context, pageSize int, pageToken string) (*ListResponse, error) {
+	u := c.listURL()
+	if u == "" {
+		return nil, &StatusError{StatusCode: http.StatusNotImplemented, Status: "list endpoint unknown for this search endpoint"}
+	}
+	q := url.Values{}
+	if pageSize > 0 {
+		q.Set("pageSize", strconv.Itoa(min(pageSize, maxListPageSize)))
+	}
+	if pageToken != "" {
+		q.Set("pageToken", pageToken)
+	}
+	if len(q) > 0 {
+		u += "?" + q.Encode()
+	}
+
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return nil, fmt.Errorf("registry: list: building request: %w", err)
+	}
+	httpReq.Header.Set("Accept", "application/json")
+
+	resp, err := c.httpClient.Do(httpReq)
+	if err != nil {
+		return nil, fmt.Errorf("registry: list: %w", err)
+	}
+	defer resp.Body.Close()
+
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
+	if err != nil {
+		return nil, fmt.Errorf("registry: list: reading response: %w", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, &StatusError{StatusCode: resp.StatusCode, Status: resp.Status, Body: string(respBody)}
+	}
+
+	var out ListResponse
+	if err := json.Unmarshal(respBody, &out); err != nil {
+		return nil, fmt.Errorf("registry: list: decoding response: %w", err)
+	}
+	return &out, nil
+}
+
+// IsListUnsupported reports whether err means the registry does not offer
+// GET /agents: HTTP 404, 405, or 501.
+func IsListUnsupported(err error) bool {
+	var serr *StatusError
+	if !errors.As(err, &serr) {
+		return false
+	}
+	switch serr.StatusCode {
+	case http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusNotImplemented:
+		return true
+	}
+	return false
+}
+
 // HarvestOptions configures a HarvestAll run.
 type HarvestOptions struct {
-	// PageLimit bounds the number of /search pages fetched. Zero or
-	// negative means unlimited (paginate until the registry stops
-	// returning a pageToken).
+	// PageLimit bounds the number of pages fetched from each of GET /agents
+	// and POST /search. Zero or negative means unlimited (paginate until
+	// the registry stops returning a pageToken).
 	PageLimit int
 	// PageSize is the requested page size per /search call. Zero leaves
 	// it unset, letting the registry choose its default.
@@ -233,6 +333,7 @@ type HarvestOptions struct {
 	// QueryText is the query text used for harvesting. Search is
 	// relevance-ranked, so broad text surfaces as much as the registry
 	// chooses to return — it is not a guarantee of a complete index export.
+	// Empty means DefaultHarvestQueryText.
 	QueryText string
 	// Federation selects the federation mode requested per page. Empty
 	// means FederationNone. Set FederationReferrals only when the caller
@@ -244,26 +345,74 @@ type HarvestOptions struct {
 
 // HarvestResult accumulates everything collected across a HarvestAll run.
 type HarvestResult struct {
+	// Results holds list items and search results, de-duplicated by
+	// identifier (first occurrence kept; list items come first).
 	Results   []Result
 	Referrals []ard.Entry
+	// ListPages and Pages count the GET /agents and POST /search pages
+	// fetched.
+	ListPages int
 	Pages     int
+	// SearchErr is set when GET /agents produced results but POST /search
+	// then failed. HarvestAll keeps the list results and returns no error
+	// in that case; the caller decides whether to log SearchErr.
+	SearchErr error
 }
 
-// HarvestAll paginates a registry's /search endpoint, accumulating results
-// and referrals until the registry stops returning a pageToken or
-// opts.PageLimit pages have been fetched.
+// HarvestAll collects a registry's entries and referrals.
 //
-// Search is relevance-ranked and requires query text, so this is a broad
-// sweep of what the registry chooses to surface — not a guaranteed complete
-// export of its index. Treat the result as a sample, not a dump.
+// It first pages GET /agents (ARD v0.91 §5.3.4), the deterministic browse
+// endpoint, when the registry offers it; a 404, 405, or 501 means it does
+// not, and HarvestAll moves on. It then pages POST /search with
+// opts.QueryText (DefaultHarvestQueryText when empty, since §5.3.2 requires
+// text). Search is relevance-ranked, so it is a sample rather than a dump,
+// but it is the only source of referrals. Results from both are
+// de-duplicated by identifier.
 //
 // When opts.Federation requests referrals and the registry answers 501 Not
-// Implemented, the request is retried once without federation: federation is
+// Implemented, the search is retried once without federation: federation is
 // optional in the spec, and losing every result over an unsupported optional
 // feature would be worse than losing only the referrals.
+//
+// If the list produced results and the search then fails, HarvestAll
+// returns the list results with SearchErr set and a nil error. Any other
+// failure is returned as an error, along with whatever was collected.
 func (c *Client) HarvestAll(ctx context.Context, opts HarvestOptions) (*HarvestResult, error) {
 	out := &HarvestResult{}
+	seen := map[string]bool{}
+	add := func(results []Result) {
+		for _, r := range results {
+			if r.Identifier != "" {
+				if seen[r.Identifier] {
+					continue
+				}
+				seen[r.Identifier] = true
+			}
+			out.Results = append(out.Results, r)
+		}
+	}
 
+	listToken := ""
+	for opts.PageLimit <= 0 || out.ListPages < opts.PageLimit {
+		resp, err := c.List(ctx, maxListPageSize, listToken)
+		if err != nil {
+			if IsListUnsupported(err) && out.ListPages == 0 {
+				break
+			}
+			return out, fmt.Errorf("registry: harvest: list page %d: %w", out.ListPages+1, err)
+		}
+		add(resp.Items)
+		out.ListPages++
+		if resp.PageToken == "" || resp.PageToken == listToken {
+			break
+		}
+		listToken = resp.PageToken
+	}
+
+	text := opts.QueryText
+	if text == "" {
+		text = DefaultHarvestQueryText
+	}
 	federation := opts.Federation
 	if federation == "" {
 		federation = FederationNone
@@ -276,7 +425,7 @@ func (c *Client) HarvestAll(ctx context.Context, opts HarvestOptions) (*HarvestR
 		}
 
 		req := SearchRequest{
-			Query:      Query{Text: opts.QueryText},
+			Query:      Query{Text: text},
 			Federation: federation,
 			PageSize:   opts.PageSize,
 			PageToken:  pageToken,
@@ -291,10 +440,15 @@ func (c *Client) HarvestAll(ctx context.Context, opts HarvestOptions) (*HarvestR
 			resp, err = c.Search(ctx, req)
 		}
 		if err != nil {
-			return out, fmt.Errorf("registry: harvest: page %d: %w", out.Pages+1, err)
+			err = fmt.Errorf("registry: harvest: page %d: %w", out.Pages+1, err)
+			if len(out.Results) > 0 && out.ListPages > 0 {
+				out.SearchErr = err
+				return out, nil
+			}
+			return out, err
 		}
 
-		out.Results = append(out.Results, resp.Results...)
+		add(resp.Results)
 		out.Referrals = append(out.Referrals, resp.Referrals...)
 		out.Pages++
 

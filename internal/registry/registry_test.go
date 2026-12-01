@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 
 	"github.com/helgesverre/ardvark/internal/ard"
@@ -24,6 +25,10 @@ func entry(id string) ard.Entry {
 func TestSearch_Basic(t *testing.T) {
 	var gotReq SearchRequest
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			http.NotFound(w, r) // search-only registry: no GET /agents
+			return
+		}
 		if r.Method != http.MethodPost {
 			t.Errorf("method = %s, want POST", r.Method)
 		}
@@ -80,6 +85,10 @@ func TestSearch_NonOKStatus(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodGet {
+					http.NotFound(w, r) // search-only registry: no GET /agents
+					return
+				}
 				w.WriteHeader(tt.statusCode)
 				w.Write([]byte("boom"))
 			}))
@@ -134,6 +143,10 @@ func TestHarvestAll_Pagination(t *testing.T) {
 
 	var requests []SearchRequest
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			http.NotFound(w, r) // search-only registry: no GET /agents
+			return
+		}
 		var req SearchRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			t.Errorf("decoding request: %v", err)
@@ -178,6 +191,10 @@ func TestHarvestAll_Pagination(t *testing.T) {
 func TestHarvestAll_PageLimit(t *testing.T) {
 	calls := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			http.NotFound(w, r) // search-only registry: no GET /agents
+			return
+		}
 		calls++
 		var req SearchRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -185,7 +202,7 @@ func TestHarvestAll_PageLimit(t *testing.T) {
 			return
 		}
 		resp := SearchResponse{
-			Results:   []Result{{Entry: entry("x")}},
+			Results:   []Result{{Entry: entry("x" + req.PageToken)}},
 			PageToken: "next-" + req.PageToken, // always has a next page
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -214,6 +231,10 @@ func TestHarvestAll_PageLimit(t *testing.T) {
 func TestHarvestAll_SameTokenGuard(t *testing.T) {
 	calls := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			http.NotFound(w, r) // search-only registry: no GET /agents
+			return
+		}
 		calls++
 		resp := SearchResponse{
 			Results:   []Result{{Entry: entry("x")}},
@@ -265,6 +286,10 @@ func TestSearchURL(t *testing.T) {
 // through the fmt.Errorf %w wrapping HarvestAll applies to page errors.
 func TestIsNotImplemented_ThroughHarvestAll(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			http.NotFound(w, r) // search-only registry: no GET /agents
+			return
+		}
 		w.WriteHeader(http.StatusNotImplemented)
 		w.Write([]byte("federation not supported"))
 	}))
@@ -285,6 +310,10 @@ func TestIsNotImplemented_ThroughHarvestAll(t *testing.T) {
 func TestHarvestAll_ErrorStopsHarvest(t *testing.T) {
 	calls := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			http.NotFound(w, r) // search-only registry: no GET /agents
+			return
+		}
 		calls++
 		if calls == 1 {
 			resp := SearchResponse{
@@ -317,6 +346,10 @@ func TestHarvestAll_ErrorStopsHarvest(t *testing.T) {
 func TestHarvestAll_RequestsReferralsWhenAsked(t *testing.T) {
 	var got []SearchRequest
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			http.NotFound(w, r) // search-only registry: no GET /agents
+			return
+		}
 		var req SearchRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			t.Errorf("decoding request: %v", err)
@@ -354,6 +387,10 @@ func TestHarvestAll_RequestsReferralsWhenAsked(t *testing.T) {
 func TestHarvestAll_DefaultsToNoFederation(t *testing.T) {
 	var got []SearchRequest
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			http.NotFound(w, r) // search-only registry: no GET /agents
+			return
+		}
 		var req SearchRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			t.Errorf("decoding request: %v", err)
@@ -385,6 +422,10 @@ func TestHarvestAll_DefaultsToNoFederation(t *testing.T) {
 func TestHarvestAll_FallsBackToNoFederationOn501(t *testing.T) {
 	var got []SearchRequest
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			http.NotFound(w, r) // search-only registry: no GET /agents
+			return
+		}
 		var req SearchRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			t.Errorf("decoding request: %v", err)
@@ -422,6 +463,10 @@ func TestHarvestAll_FallsBackToNoFederationOn501(t *testing.T) {
 // not-implemented rather than being masked by the federation retry.
 func TestHarvestAll_UnsupportedSearchStillReportsNotImplemented(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			http.NotFound(w, r) // search-only registry: no GET /agents
+			return
+		}
 		w.WriteHeader(http.StatusNotImplemented)
 	}))
 	defer srv.Close()
@@ -450,5 +495,109 @@ func TestNewSearchEndpoint_UsesURLAsIs(t *testing.T) {
 	}
 	if got := New("https://finder.example/api/v1/query", nil).searchURL(); got != "https://finder.example/api/v1/query/search" {
 		t.Errorf("New(base).searchURL() = %q, want /search appended", got)
+	}
+}
+
+// newListAndSearchRegistry serves GET /agents (two pages) and POST /search
+// (one page, which repeats one list item and adds a referral). It records
+// the query text of every search.
+func newListAndSearchRegistry(t *testing.T, texts *[]string, searchStatus int) *httptest.Server {
+	t.Helper()
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/agents", func(w http.ResponseWriter, r *http.Request) {
+		if got := r.URL.Query().Get("pageSize"); got != "100" {
+			t.Errorf("pageSize = %q, want 100", got)
+		}
+		resp := ListResponse{Items: []Result{{Entry: entry("a")}, {Entry: entry("b")}}, PageToken: "p2"}
+		if r.URL.Query().Get("pageToken") == "p2" {
+			resp = ListResponse{Items: []Result{{Entry: entry("c")}}}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(resp)
+	})
+	mux.HandleFunc("POST /api/search", func(w http.ResponseWriter, r *http.Request) {
+		var req SearchRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Errorf("decoding request: %v", err)
+			return
+		}
+		*texts = append(*texts, req.Query.Text)
+		if searchStatus != http.StatusOK {
+			http.Error(w, `{"error":"invalid_request"}`, searchStatus)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(SearchResponse{
+			Results:   []Result{{Entry: entry("b")}, {Entry: entry("d")}},
+			Referrals: []ard.Entry{entry("peer")},
+		})
+	})
+	return httptest.NewServer(mux)
+}
+
+// HarvestAll pages GET /agents (ARD v0.91 §5.3.4) before searching, sends a
+// non-empty default query text (§5.3.2 requires text), and de-duplicates
+// results by identifier.
+func TestHarvestAll_ListThenSearch(t *testing.T) {
+	var texts []string
+	srv := newListAndSearchRegistry(t, &texts, http.StatusOK)
+	defer srv.Close()
+
+	result, err := New(srv.URL+"/api", nil).HarvestAll(context.Background(), HarvestOptions{})
+	if err != nil {
+		t.Fatalf("HarvestAll: %v", err)
+	}
+	var ids []string
+	for _, r := range result.Results {
+		ids = append(ids, r.Identifier)
+	}
+	if want := []string{"a", "b", "c", "d"}; !reflect.DeepEqual(ids, want) {
+		t.Errorf("result identifiers = %v, want %v", ids, want)
+	}
+	if result.ListPages != 2 || result.Pages != 1 {
+		t.Errorf("ListPages=%d Pages=%d, want 2 and 1", result.ListPages, result.Pages)
+	}
+	if len(result.Referrals) != 1 {
+		t.Errorf("len(Referrals) = %d, want 1", len(result.Referrals))
+	}
+	if len(texts) != 1 || texts[0] != DefaultHarvestQueryText {
+		t.Errorf("search texts = %q, want [%q]", texts, DefaultHarvestQueryText)
+	}
+}
+
+// A search failure after a successful list keeps the list results.
+func TestHarvestAll_SearchFailureKeepsListResults(t *testing.T) {
+	var texts []string
+	srv := newListAndSearchRegistry(t, &texts, http.StatusBadRequest)
+	defer srv.Close()
+
+	result, err := New(srv.URL+"/api", nil).HarvestAll(context.Background(), HarvestOptions{QueryText: "weather"})
+	if err != nil {
+		t.Fatalf("HarvestAll: %v, want nil with SearchErr set", err)
+	}
+	if result.SearchErr == nil || len(result.Results) != 3 {
+		t.Fatalf("SearchErr=%v len(Results)=%d, want an error and 3 list results", result.SearchErr, len(result.Results))
+	}
+	if len(texts) != 1 || texts[0] != "weather" {
+		t.Errorf("search texts = %q, want [weather]", texts)
+	}
+}
+
+// The list URL sits next to /search under the base URL.
+func TestListURL(t *testing.T) {
+	tests := []struct {
+		client *Client
+		want   string
+	}{
+		{New("https://r.example/api", nil), "https://r.example/api/agents"},
+		{New("https://r.example/api/", nil), "https://r.example/api/agents"},
+		{New("https://r.example/api/v1/ard/search", nil), "https://r.example/api/v1/ard/agents"},
+		{NewSearchEndpoint("https://r.example/x/search", nil), "https://r.example/x/agents"},
+		{NewSearchEndpoint("https://r.example/x/query", nil), ""},
+	}
+	for _, tt := range tests {
+		if got := tt.client.listURL(); got != tt.want {
+			t.Errorf("listURL(%q, endpoint=%v) = %q, want %q", tt.client.baseURL, tt.client.endpoint, got, tt.want)
+		}
 	}
 }

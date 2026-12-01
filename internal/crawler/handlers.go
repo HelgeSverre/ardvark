@@ -718,6 +718,10 @@ func (e *Engine) handleRegistryHarvest(ctx context.Context, item store.FrontierI
 		return err
 	}
 
+	if result.SearchErr != nil {
+		e.logger.Warn("crawler: registry search failed; keeping list results", "url", item.URL, "error", result.SearchErr)
+	}
+
 	if !known {
 		// Provenance lost (e.g. resumed after a restart with a stale row
 		// predating the provenance columns): we cannot attribute harvested

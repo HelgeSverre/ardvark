@@ -2758,6 +2758,10 @@ func TestHandleRegistryHarvest_ReferralURLUsedAsSearchEndpoint(t *testing.T) {
 	var paths []string
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			http.NotFound(w, r) // no GET /agents
+			return
+		}
 		paths = append(paths, r.URL.Path)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"results": []any{}, "referrals": []any{}})
@@ -2769,6 +2773,10 @@ func TestHandleRegistryHarvest_ReferralURLUsedAsSearchEndpoint(t *testing.T) {
 	var parentPaths []string
 	parentMux := http.NewServeMux()
 	parentMux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			http.NotFound(w, r) // no GET /agents
+			return
+		}
 		parentPaths = append(parentPaths, r.URL.Path)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
