@@ -6,6 +6,40 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-01
+
+Fixes verification of entries whose `trustManifest.identity` is not a
+string, and adds a warning for them ahead of the upstream schema fix.
+
+### Added
+
+- **`entry.trust_identity_type` check (warning)** — warns when
+  `trustManifest.identity` is not a JSON string. The schema requires a
+  string, but its `TrustManifest` spelling stops it from checking. The
+  upstream fix (ards-project/ard-spec PR #116) is approved; once it is
+  vendored, a non-string identity fails schema validation.
+
+### Fixed
+
+- **A non-string `trustManifest.identity` hid every semantic check.**
+  `TrustManifest.Identity` was a Go `string`, so an object identity made the
+  catalog fail to decode. `verify` then skipped all semantic checks, and a
+  document with duplicate identifiers or an unknown media type could roll
+  up to `valid`. The crawler stored that entry's trust manifest with an
+  empty identity. The identity is now kept as raw JSON (`ard.TrustIdentity`)
+  and stored verbatim.
+- **Other JSON type mismatches also hid semantic checks.** `verify` now runs
+  semantic checks on the partly decoded catalog after a type mismatch, and
+  `Entry.UnmarshalJSON` keeps the fields it could decode. Schema validation
+  still reports the mismatch.
+
+### Upgrading
+
+- `ard.TrustManifest.Identity` is now an `ard.TrustIdentity`, not a
+  `string`. Use `Identity.String()` to read a string identity. No stored
+  data changes; run `ardvark verify --stored` to add the new check to stored
+  verdicts.
+
 ## [0.8.0] - 2026-12-01
 
 ARD v0.91 support. ardvark now verifies against the published v0.91 entry
@@ -521,7 +555,8 @@ First release.
   with live per-host result rows and a JSON config validated with friendly
   error messages.
 
-[Unreleased]: https://github.com/helgesverre/ardvark/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/helgesverre/ardvark/compare/v0.8.1...HEAD
+[0.8.1]: https://github.com/helgesverre/ardvark/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/helgesverre/ardvark/compare/v0.7.1...v0.8.0
 [0.7.1]: https://github.com/helgesverre/ardvark/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/helgesverre/ardvark/compare/v0.6.0...v0.7.0
