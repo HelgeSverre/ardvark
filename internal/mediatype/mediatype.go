@@ -68,6 +68,8 @@ const (
 	KindMCPServer      // mcp-server-card, mcp-server
 	KindA2AAgent       // a2a-agent-card, a2a-agent
 	KindGeneric        // recognized non-ARD artifact (openapi, linkset, json, markdown, …)
+	KindPlugin         // agent-plugins
+	KindAgent          // agent-card (generic Agent Card)
 )
 
 func (k Kind) String() string {
@@ -84,6 +86,10 @@ func (k Kind) String() string {
 		return "a2a-agent"
 	case KindGeneric:
 		return "generic"
+	case KindPlugin:
+		return "plugin"
+	case KindAgent:
+		return "agent"
 	default:
 		return "unknown"
 	}
@@ -100,6 +106,8 @@ var kindByFullType = map[string]Kind{
 	"application/mcp-server":       KindMCPServer,
 	"application/a2a-agent-card":   KindA2AAgent,
 	"application/a2a-agent":        KindA2AAgent,
+	"application/agent-card":       KindAgent,
+	"application/agent-plugins":    KindPlugin,
 	"application/ai-catalog":       KindCatalog,
 	"application/ai-registry":      KindRegistry,
 	"application/json":             KindGeneric,
@@ -126,6 +134,36 @@ func (m MediaType) Kind() Kind {
 func (m MediaType) IsPointer() bool {
 	k := m.Kind()
 	return k == KindCatalog || k == KindRegistry
+}
+
+// IsWellFormed reports whether the type/subtype part of the input follows
+// the RFC 6838 restricted-name syntax: a non-empty top-level type and
+// subtype made of letters, digits, and !#$&^_.+- characters. Parameters are
+// not checked. ARD v0.91 §3.3 accepts any syntactically valid media type in
+// an entry's type.
+func (m MediaType) IsWellFormed() bool {
+	head := m.Raw
+	if i := strings.IndexByte(head, ';'); i >= 0 {
+		head = head[:i]
+	}
+	typ, sub, ok := strings.Cut(strings.TrimSpace(head), "/")
+	return ok && isRestrictedName(typ) && isRestrictedName(sub)
+}
+
+func isRestrictedName(s string) bool {
+	if s == "" || len(s) > 127 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+		case strings.IndexByte("!#$&^_.+-", c) >= 0:
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // IsKnown reports whether the media type classified to any recognized Kind

@@ -119,3 +119,50 @@ func TestFormat(t *testing.T) {
 		}
 	}
 }
+
+// ARD v0.91 §3.3 lists the standard recognized types; each must classify.
+func TestKind_ARDv091StandardTypes(t *testing.T) {
+	tests := map[string]Kind{
+		"application/mcp-server-card+json":              KindMCPServer,
+		"application/a2a-agent-card+json":               KindA2AAgent,
+		"application/agent-card+json":                   KindAgent,
+		"application/agent-skills+json":                 KindSkill,
+		"application/agent-skills+md":                   KindSkill,
+		`text/markdown; profile="urn:air:agent-skills"`: KindSkill,
+		"application/agent-skills+zip":                  KindSkill,
+		"application/agent-skills+gzip":                 KindSkill,
+		"application/agent-plugins+zip":                 KindPlugin,
+		"application/agent-plugins+gzip":                KindPlugin,
+		"application/ai-registry+json":                  KindRegistry,
+		"application/ai-registry":                       KindRegistry,
+		"application/ai-catalog+json":                   KindCatalog,
+	}
+	for in, want := range tests {
+		if got := Parse(in).Kind(); got != want {
+			t.Errorf("Parse(%q).Kind() = %v, want %v", in, got, want)
+		}
+	}
+	if KindPlugin.String() != "plugin" || KindAgent.String() != "agent" {
+		t.Errorf("String() = %q, %q; want plugin, agent", KindPlugin.String(), KindAgent.String())
+	}
+}
+
+func TestIsWellFormed(t *testing.T) {
+	tests := map[string]bool{
+		"application/x-custom+json":          true,
+		"application/vnd.example.thing+json": true,
+		`text/markdown; profile="urn:air:x"`: true,
+		"application/json; charset=utf-8":    true,
+		"application/":                       false,
+		"/json":                              false,
+		"garbage":                            false,
+		"not a media type":                   false,
+		"application/has space":              false,
+		"":                                   false,
+	}
+	for in, want := range tests {
+		if got := Parse(in).IsWellFormed(); got != want {
+			t.Errorf("Parse(%q).IsWellFormed() = %v, want %v", in, got, want)
+		}
+	}
+}
