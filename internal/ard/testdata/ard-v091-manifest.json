@@ -1,0 +1,49 @@
+{
+  "entries": [
+    {
+      "identifier": "urn:air:acme.com:server/weather",
+      "displayName": "Weather Data Node",
+      "type": "application/mcp-server-card+json",
+      "url": "https://api.acme.com/mcp/weather.json",
+      "capabilities": ["WeatherTool", "ForecastTool"],
+      "description": "Enterprise weather MCP server for live telemetry.",
+      "representativeQueries": [
+        "what is the current wind speed in Chicago",
+        "get the 5-day forecast for Seattle"
+      ]
+    },
+    {
+      "@context": {
+        "acme": "https://acme.com/vocab#"
+      },
+      "identifier": "urn:air:acme.com:server/weather-enterprise",
+      "displayName": "Weather Data Node",
+      "type": "application/mcp-server-card+json",
+      "url": "https://api.acme.com/mcp/weather.json",
+      "capabilities": ["WeatherTool", "ForecastTool"],
+      "description": "Enterprise weather MCP server for live telemetry.",
+      "representativeQueries": [
+        "what is the current wind speed in Chicago",
+        "get the 5-day forecast for Seattle"
+      ],
+      "acme:serviceTier": "enterprise",
+      "acme:region": ["us-east", "eu-west"]
+    },
+    {
+      "@context": "https://agenticresourcediscovery.org/context/v1",
+      "identifier": "urn:air:acme.com:engineering/code-review:skill",
+      "displayName": "code-review",
+      "type": "application/agent-skills+md",
+      "url": "https://acme.com/skills/code-review.md",
+      "description": "Review a pull request against the team's guidelines.",
+      "representativeQueries": [
+        "review this pull request",
+        "check this diff against our style guide"
+      ],
+      "trustManifest": {
+        "identity": "https://acme.com",
+        "identityType": "https"
+      }
+    }
+  ]
+}

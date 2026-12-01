@@ -71,12 +71,21 @@ type Report struct {
 	Verdict string
 }
 
-//go:embed schema/ai-catalog.schema.json
-var catalogSchemaJSON []byte
+// ard-entry.schema.json is ARD v0.91's authoritative schema (Appendix D.1).
+// It defines ArdEntry and ArdManifest, the /.well-known/ard.json document.
+// The predecessor ai-catalog.schema.json is vendored for reference only and
+// is not used for verification; see schema/PROVENANCE.md.
+//
+//go:embed schema/ard-entry.schema.json
+var entrySchemaJSON []byte
 
-// catalogSchemaURL is the $id declared by the vendored schema; it doubles as
+// entrySchemaURL is the $id declared by the vendored schema; it doubles as
 // the resource URL registered with the compiler.
-const catalogSchemaURL = "https://raw.githubusercontent.com/ards-project/ard-spec/main/spec/schemas/ai-catalog.schema.json"
+const entrySchemaURL = "https://raw.githubusercontent.com/ards-project/ard-spec/main/spec/schemas/ard-entry.schema.json"
+
+// manifestSchemaRef selects the ArdManifest definition: a document with an
+// entries array whose items are each validated as an ArdEntry.
+const manifestSchemaRef = entrySchemaURL + "#/$defs/ArdManifest"
 
 var (
 	catalogSchemaOnce sync.Once
@@ -84,7 +93,8 @@ var (
 	catalogSchemaErr  error
 )
 
-// compiledCatalogSchema lazily compiles the vendored ai-catalog.schema.json,
+// compiledCatalogSchema lazily compiles the ArdManifest definition of the
+// vendored ard-entry.schema.json,
 // caching the result for the process lifetime. Format assertions
 // (AssertFormat) are always enabled: strict mode wants format failures
 // reported as errors, and lenient mode wants them reported too, just
@@ -92,18 +102,18 @@ var (
 // actually assert formats for a leaf failure to exist to classify.
 func compiledCatalogSchema() (*jsonschema.Schema, error) {
 	catalogSchemaOnce.Do(func() {
-		doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(catalogSchemaJSON))
+		doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(entrySchemaJSON))
 		if err != nil {
 			catalogSchemaErr = fmt.Errorf("ard: parse vendored schema: %w", err)
 			return
 		}
 		c := jsonschema.NewCompiler()
 		c.AssertFormat()
-		if err := c.AddResource(catalogSchemaURL, doc); err != nil {
+		if err := c.AddResource(entrySchemaURL, doc); err != nil {
 			catalogSchemaErr = fmt.Errorf("ard: register vendored schema: %w", err)
 			return
 		}
-		sch, err := c.Compile(catalogSchemaURL)
+		sch, err := c.Compile(manifestSchemaRef)
 		if err != nil {
 			catalogSchemaErr = fmt.Errorf("ard: compile vendored schema: %w", err)
 			return
@@ -164,12 +174,15 @@ func (r Report) MergeChecks(extra []Check) Report {
 	return r
 }
 
-// Verify runs the ARD verification pipeline over a raw ai-catalog.json
-// document in lenient mode (the ardvark default): JSON Schema validation
-// against the vendored spec schema — with several deliberate leniencies
-// relative to the raw schema, documented at schema/PROVENANCE.md and at each
-// leniency's implementation site below — followed by the seven semantic
-// checks. servingDomain is the host the catalog was fetched from, used by
+// Verify runs the ARD verification pipeline over a raw manifest (an
+// ard.json or legacy ai-catalog.json document) in lenient mode (the ardvark
+// default): JSON Schema validation against the vendored ArdManifest
+// definition, which validates every entry as an ArdEntry — with several
+// deliberate leniencies relative to the raw schema, documented at
+// schema/PROVENANCE.md and at each leniency's implementation site below —
+// followed by the semantic checks. Top-level members other than entries
+// (specVersion, host, ...) are transport-defined and ignored, as ARD v0.91
+// §5.1 requires. servingDomain is the host the catalog was fetched from, used by
 // the urn.publisher_matches check; when empty (e.g. a local file), that
 // check is skipped.
 //
@@ -213,11 +226,11 @@ func verify(raw []byte, servingDomain string, strict bool) Report {
 	report.Checks = append(report.Checks, schemaChecks...)
 
 	// Semantic checks re-derive several of the same failures JSON Schema
-	// already caught (missing/malformed identifier, bad specVersion, ...),
+	// already caught (missing/malformed identifier, url and data both set),
 	// which would double-report the same underlying defect as two rows. Once
 	// schema validation has failed, skip semantic checks whose entire
-	// purpose is expressible by the schema (spec_version, value_or_reference,
-	// urn.format via a missing/malformed identifier) and only keep the
+	// purpose is expressible by the schema (value_or_reference, urn.format
+	// via a missing/malformed identifier) and only keep the
 	// checks that find genuinely additional problems the schema cannot
 	// express (duplicate identifiers, publisher/domain mismatch, query
 	// count, media type). See checkSchemaFailed docs for why we don't just
@@ -331,12 +344,9 @@ func normalizeForLenientSchema(raw []byte) []byte {
 // into a Check row carrying the instance location in its message. In strict
 // mode, the raw document is validated as-is and every leaf failure is an
 // error. In lenient mode, the instance is first normalized (see
-// normalizeForLenientSchema), and two further deviations are applied per
-// leaf: a representativeQueries minItems/maxItems failure is dropped
-// entirely (the semantic queries.count check already reports it, as a
-// warning, so keeping both would double-report the same defect), and a
-// format-assertion failure is downgraded to a warning rather than dropped
-// (there's no semantic check duplicating it, so it still needs to surface).
+// normalizeForLenientSchema), and a format-assertion failure is downgraded
+// to a warning rather than dropped (there's no semantic check duplicating
+// it, so it still needs to surface).
 func validateSchema(raw []byte, strict bool) []Check {
 	sch, err := compiledCatalogSchema()
 	if err != nil {
@@ -387,11 +397,11 @@ func validateSchema(raw []byte, strict bool) []Check {
 	}
 
 	// DetailedOutput, not BasicOutput, is used deliberately: BasicOutput's
-	// flattening collapses a $ref indirection (every catalogEntry is reached
+	// flattening collapses a $ref indirection (every ArdEntry is reached
 	// through "entries.items" -> "$ref") into its parent node and, in doing
 	// so, overwrites that leaf's ErrorKind with the wrapping *kind.Reference
-	// — which would break the Kind-based classification below (isFormatFailure,
-	// isRepresentativeQueriesCountFailure) for every per-entry failure.
+	// — which would break the Kind-based classification below (isFormatFailure)
+	// for every per-entry failure.
 	// DetailedOutput preserves the real per-leaf ErrorKind and message;
 	// collectLeaves walks its (possibly multi-level, for combinators like
 	// oneOf) tree down to the true leaves itself.
@@ -399,10 +409,6 @@ func validateSchema(raw []byte, strict bool) []Check {
 
 	checks := make([]Check, 0, len(leaves))
 	for _, leaf := range leaves {
-		if !strict && isRepresentativeQueriesCountFailure(leaf) {
-			continue
-		}
-
 		severity := SeverityError
 		if !strict && isFormatFailure(leaf) {
 			severity = SeverityWarning
@@ -462,25 +468,6 @@ func isFormatFailure(leaf jsonschema.OutputUnit) bool {
 	return ok
 }
 
-// isRepresentativeQueriesCountFailure reports whether leaf is a minItems or
-// maxItems failure on an entry's representativeQueries array — the schema's
-// 2-5 item constraint, which the design doc treats as a recommendation
-// rather than a hard rule.
-func isRepresentativeQueriesCountFailure(leaf jsonschema.OutputUnit) bool {
-	if leaf.Error == nil {
-		return false
-	}
-	if !strings.HasSuffix(leaf.InstanceLocation, "/representativeQueries") {
-		return false
-	}
-	switch leaf.Error.Kind.(type) {
-	case *kind.MinItems, *kind.MaxItems:
-		return true
-	default:
-		return false
-	}
-}
-
 // schemaEntryRef best-efforts the entry a JSON Schema failure describes, by
 // resolving its RFC 6901 instance location against the raw document. It
 // returns the entry's Subject (URN, or "catalog" when it has no identifier)
@@ -523,21 +510,18 @@ func schemaEntryRef(instanceLocation string, raw []byte) (string, int) {
 	return SubjectCatalog, idx
 }
 
-// semanticChecks runs the seven spec-defined semantic checks that JSON
-// Schema cannot express. schemaFailed indicates JSON Schema validation
-// already failed for this document: in that case, checks whose entire
-// purpose duplicates a constraint the schema itself already enforces
-// (catalog.spec_version, entry.value_or_reference, urn.format) are skipped
+// semanticChecks runs the semantic checks that JSON Schema cannot express.
+// schemaFailed indicates JSON Schema validation already failed for this
+// document: in that case, checks whose entire purpose duplicates a
+// constraint the schema itself already enforces (entry.value_or_reference,
+// urn.format) are skipped
 // so the same defect isn't reported twice. Checks that find genuinely
 // additional problems the schema cannot express (duplicate identifiers,
 // publisher/domain mismatch, representativeQueries count, unrecognized
-// media type) still run regardless.
+// media type, missing trustManifest.identity) still run regardless.
 func semanticChecks(c Catalog, servingDomain string, schemaFailed bool) []Check {
 	checks := []Check{
 		checkIdentifierUnique(c),
-	}
-	if !schemaFailed {
-		checks = append(checks, checkSpecVersion(c))
 	}
 
 	for i, e := range c.Entries {
@@ -571,6 +555,9 @@ func semanticChecks(c Catalog, servingDomain string, schemaFailed bool) []Check 
 			checks = append(checks, checkQueriesCount(e, subject))
 		}
 		checks = append(checks, checkMediaType(e, mt, subject))
+		if e.TrustManifest != nil {
+			checks = append(checks, checkTrustIdentity(e, subject))
+		}
 
 		for j := entryStart; j < len(checks); j++ {
 			checks[j].EntryIndex = i
@@ -587,28 +574,17 @@ func entrySubject(e Entry) string {
 	return SubjectCatalog
 }
 
-// checkSpecVersion: catalog.spec_version (error) — specVersion must be "1.0".
-func checkSpecVersion(c Catalog) Check {
-	passed := c.SpecVersion == "1.0"
-	return newCheck("catalog.spec_version", SeverityError, SubjectCatalog, passed,
-		fmt.Sprintf("specVersion is %q", c.SpecVersion),
-		fmt.Sprintf("specVersion must be \"1.0\", got %q", c.SpecVersion))
-}
-
-// checkIdentifierUnique: identifier.unique (error) — no duplicate URNs
-// within a catalog. Comparison is on the normalized parsed URN (lowercased
-// NID/publisher, ASCII-normalized publisher) rather than the raw string, so
-// e.g. "urn:air:Example.com:a" and "urn:AIR:example.com:a" are caught as the
-// same identifier. Entries whose identifier fails to parse fall back to raw
-// string comparison so malformed URNs are still deduped against each other.
+// checkIdentifierUnique: identifier.unique (error) — no duplicate
+// identifiers within a manifest. ARD v0.91 Appendix C compares identifiers
+// as complete strings, case-sensitively and without normalization, and
+// forbids substituting a generic URN equivalence function, so
+// "urn:air:example.com:a" and "urn:air:Example.com:a" are different
+// identifiers here.
 func checkIdentifierUnique(c Catalog) Check {
 	seen := make(map[string]int, len(c.Entries))
 	var dups []string
 	for _, e := range c.Entries {
 		key := e.Identifier
-		if u, err := ParseURN(e.Identifier); err == nil {
-			key = u.String()
-		}
 		seen[key]++
 		if seen[key] == 2 {
 			dups = append(dups, e.Identifier)
@@ -654,8 +630,8 @@ func checkValueOrReference(e Entry, subject string) Check {
 	}
 }
 
-// checkURNFormat: urn.format (error) — urn:air:<publisher>:<namespace…>:<name>
-// grammar, RFC 8141.
+// checkURNFormat: urn.format (error) — urn:air:<publisher>:<name>[:<kind>]
+// grammar (ARD v0.91 Appendix C).
 func checkURNFormat(urnErr error, subject string) Check {
 	passed := urnErr == nil
 	msg := "identifier is a well-formed ARD URN"
@@ -732,14 +708,41 @@ func checkQueriesCount(e Entry, subject string) Check {
 	}
 }
 
-// checkMediaType: entry.media_type (warning) — unrecognized media type. A type
-// classifies as known when it maps to any Kind (including a recognized non-ARD
-// artifact type); the message reports the classified kind and encoding hint.
+// checkMediaType: entry.media_type (warning). ARD v0.91 §3.3 makes type an
+// open media-type string and lists the standard recognized types; the
+// upstream conformance tool reports a well-formed application/* type outside
+// that list as informational only. So the check passes for a type that maps
+// to a Kind (the message names the kind and encoding hint) and for a
+// well-formed application/* extension type (the message says so), and warns
+// only for a malformed type or an unrecognized non-application type.
 func checkMediaType(e Entry, mt mediatype.MediaType, subject string) Check {
-	passed := mt.IsKnown()
-	return newCheck("entry.media_type", SeverityWarning, subject, passed,
-		fmt.Sprintf("type %q recognized as %s (format: %s)", e.Type, mt.Kind(), mt.Format()),
-		fmt.Sprintf("type %q is not a recognized ARD media type (spec does not enforce this strictly)", e.Type))
+	switch {
+	case mt.IsKnown():
+		return newCheck("entry.media_type", SeverityWarning, subject, true,
+			fmt.Sprintf("type %q recognized as %s (format: %s)", e.Type, mt.Kind(), mt.Format()), "")
+	case mt.IsWellFormed() && mt.Type == "application":
+		return newCheck("entry.media_type", SeverityWarning, subject, true,
+			fmt.Sprintf("type %q is an application extension media type, not one of the standard ARD types", e.Type), "")
+	case !mt.IsWellFormed():
+		return newCheck("entry.media_type", SeverityWarning, subject, false, "",
+			fmt.Sprintf("type %q is not a syntactically valid media type", e.Type))
+	default:
+		return newCheck("entry.media_type", SeverityWarning, subject, false, "",
+			fmt.Sprintf("type %q is not a recognized ARD media type (spec does not enforce this strictly)", e.Type))
+	}
+}
+
+// checkTrustIdentity: entry.trust_identity (error) — a trustManifest must
+// carry identity, the one member ARD requires (§4.5). The vendored schema
+// cannot enforce this: it declares the property as "TrustManifest" while the
+// spec text, the base context and published entries use "trustManifest", so
+// its required:["identity"] never applies. The upstream conformance tool
+// checks it in code the same way.
+func checkTrustIdentity(e Entry, subject string) Check {
+	passed := strings.TrimSpace(e.TrustManifest.Identity) != ""
+	return newCheck("entry.trust_identity", SeverityError, subject, passed,
+		fmt.Sprintf("trustManifest.identity is %q", e.TrustManifest.Identity),
+		"trustManifest is present but has no identity; ARD requires trustManifest.identity")
 }
 
 // rollUp derives the overall verdict: any failed error-severity check wins

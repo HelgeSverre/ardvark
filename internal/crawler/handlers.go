@@ -538,11 +538,11 @@ func buildEntryRows(entries []ard.Entry) []store.CatalogEntry {
 // buildEntryRow converts a single parsed ARD entry into a store.CatalogEntry
 // row.
 func buildEntryRow(en ard.Entry, source string, sourceRegistryID *uint) store.CatalogEntry {
-	var publisher, namespace, name string
+	var publisher, name, kind string
 	if urn, err := ard.ParseURN(en.Identifier); err == nil {
 		publisher = urn.Publisher
-		namespace = strings.Join(urn.Namespace, ":")
 		name = urn.Name
+		kind = urn.Kind
 	}
 
 	// The entry's own bytes are authoritative. Re-marshaling the Go struct
@@ -557,8 +557,8 @@ func buildEntryRow(en ard.Entry, source string, sourceRegistryID *uint) store.Ca
 	return store.CatalogEntry{
 		URN:                   en.Identifier,
 		URNPublisher:          publisher,
-		URNNamespace:          namespace,
 		URNName:               name,
+		URNKind:               kind,
 		DisplayName:           en.DisplayName,
 		MediaType:             en.Type,
 		RefURL:                en.URL,

@@ -87,10 +87,10 @@ func main() {
 				b.WriteByte(',')
 			}
 			fmt.Fprintf(&b,
-				"(%d,%d,'urn:air:host-%d.example:tool:thing-%d','host-%d.example','tool','thing-%d','Thing %d','%s','https://host-%d.example/artifacts/%d.json',0,'A synthetic catalog entry used for export performance testing, number %d.','1.0.0','[\"a\",\"b\"]','[\"what is thing %d\",\"how do I use thing %d\"]','{\"identifier\":\"urn:air:host-%d.example:tool:thing-%d\"}','catalog','%s','%s')",
+				"(%d,%d,'urn:air:host-%d.example:thing-%d:tool','host-%d.example','thing-%d','tool','Thing %d','%s','https://host-%d.example/artifacts/%d.json',0,'A synthetic catalog entry used for export performance testing, number %d.','1.0.0','[\"a\",\"b\"]','[\"what is thing %d\",\"how do I use thing %d\"]','{\"identifier\":\"urn:air:host-%d.example:thing-%d:tool\"}','catalog','%s','%s')",
 				id, catID, catID, id, catID, id, id, mt, catID, id, id, id, id, catID, id, now, now)
 		}
-		if err := db.Exec("INSERT INTO catalog_entries (id,catalog_id,urn,urn_publisher,urn_namespace,urn_name,display_name,media_type,ref_url,has_embedded_data,description,version,tags,representative_queries,raw_json,source,created_at,updated_at) VALUES " + b.String()).Error; err != nil {
+		if err := db.Exec("INSERT INTO catalog_entries (id,catalog_id,urn,urn_publisher,urn_name,urn_kind,display_name,media_type,ref_url,has_embedded_data,description,version,tags,representative_queries,raw_json,source,created_at,updated_at) VALUES " + b.String()).Error; err != nil {
 			log.Fatal(err)
 		}
 		if base%1_000_000 < echunk && base > 0 {

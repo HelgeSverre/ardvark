@@ -333,12 +333,16 @@ type Catalog struct {
 
 // CatalogEntry is a single agentic resource entry within a catalog.
 type CatalogEntry struct {
-	ID                    uint   `gorm:"primarykey"`
-	CatalogID             uint   `gorm:"index"`
-	URN                   string `gorm:"index;size:512"`
-	URNPublisher          string `gorm:"index;size:255"`
-	URNNamespace          string `gorm:"size:512"`
-	URNName               string `gorm:"size:255"`
+	ID           uint   `gorm:"primarykey"`
+	CatalogID    uint   `gorm:"index"`
+	URN          string `gorm:"index;size:512"`
+	URNPublisher string `gorm:"index;size:255"`
+	// URNName and URNKind are the <name> and optional <kind> components of
+	// the ARD v0.91 grammar urn:air:<publisher>:<name>[:<kind>]. The
+	// urn_namespace column written by versions before 0.8.0 is no longer
+	// mapped; it stays in existing databases, unused.
+	URNName               string `gorm:"size:512"`
+	URNKind               string `gorm:"size:255"`
 	DisplayName           string `gorm:"size:255"`
 	MediaType             string `gorm:"index;size:128"`
 	RefURL                string `gorm:"size:2048"`

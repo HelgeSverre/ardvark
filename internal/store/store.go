@@ -13,6 +13,8 @@ import (
 	"gorm.io/gorm/logger"
 
 	"github.com/glebarez/sqlite"
+
+	"github.com/helgesverre/ardvark/internal/ard"
 )
 
 // ErrNotFound is the store's driver-agnostic not-found sentinel. Lookup
@@ -67,8 +69,18 @@ func Open(driver, dsn string) (*Store, error) {
 		if err := migrateFrontierDedupKey(db); err != nil {
 			return fmt.Errorf("store: reconciling frontier_items before migration: %w", err)
 		}
+		// Decide before AutoMigrate adds urn_kind: an existing
+		// catalog_entries table without it holds URN parts parsed under
+		// the pre-0.8.0 grammar.
+		reparseURNs := db.Migrator().HasTable(&CatalogEntry{}) &&
+			!db.Migrator().HasColumn(&CatalogEntry{}, "urn_kind")
 		if err := db.AutoMigrate(allModels...); err != nil {
 			return fmt.Errorf("store: migrating schema: %w", err)
+		}
+		if reparseURNs {
+			if err := migrateEntryURNParts(db); err != nil {
+				return fmt.Errorf("store: re-parsing stored entry URNs: %w", err)
+			}
 		}
 		if err := migrateFrontierDedupVersion(db); err != nil {
 			return fmt.Errorf("store: reconciling frontier dedup semantics: %w", err)
@@ -171,6 +183,48 @@ func withMigrationLock(db *gorm.DB, driver string, migrate func() error) error {
 	}
 
 	return migrate()
+}
+
+// urnReparseBatch is the number of catalog_entries rows migrateEntryURNParts
+// reads and rewrites per transaction.
+const urnReparseBatch = 1000
+
+// migrateEntryURNParts recomputes urn_name and urn_kind for every stored
+// entry from its urn column, and must run once, right after AutoMigrate adds
+// urn_kind.
+//
+// Versions before 0.8.0 parsed identifiers as
+// urn:air:<publisher>:<namespace...>:<name> and stored the parts in
+// urn_namespace and urn_name. ARD v0.91 (Appendix C) replaced that grammar
+// with urn:air:<publisher>:<name>[:<kind>], so the same identifier now has
+// different parts: "urn:air:acme.com:finance:trader" is name "finance" and
+// kind "trader", not namespace "finance" and name "trader". The raw urn
+// column is unchanged, so the new parts are derived from it without loss.
+// An identifier the new grammar rejects (more than three components) gets
+// empty parts, which is what a fresh crawl stores for it. urn_namespace is
+// left as it was; nothing reads it any more.
+func migrateEntryURNParts(db *gorm.DB) error {
+	type row struct {
+		ID  uint
+		URN string
+	}
+	var batch []row
+	return db.Model(&CatalogEntry{}).Select("id", "urn").Order("id").
+		FindInBatches(&batch, urnReparseBatch, func(tx *gorm.DB, _ int) error {
+			return db.Transaction(func(tx *gorm.DB) error {
+				for _, r := range batch {
+					var name, kind string
+					if u, err := ard.ParseURN(r.URN); err == nil {
+						name, kind = u.Name, u.Kind
+					}
+					if err := tx.Model(&CatalogEntry{}).Where("id = ?", r.ID).
+						UpdateColumns(map[string]any{"urn_name": name, "urn_kind": kind}).Error; err != nil {
+						return err
+					}
+				}
+				return nil
+			})
+		}).Error
 }
 
 // migrateFrontierDedupVersion removes work rows whose keys were generated

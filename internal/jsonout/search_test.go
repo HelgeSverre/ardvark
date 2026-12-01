@@ -40,8 +40,8 @@ func seedSearchData(t *testing.T, st *store.Store) (first, second store.Catalog)
 			{
 				URN:                   "urn:air:alpha.example:tools:search",
 				URNPublisher:          "alpha.example",
-				URNNamespace:          "tools",
-				URNName:               "search",
+				URNName:               "tools",
+				URNKind:               "search",
 				DisplayName:           "Search Service",
 				MediaType:             "application/mcp-server-card+json",
 				RefURL:                "https://alpha.example/mcp.json",

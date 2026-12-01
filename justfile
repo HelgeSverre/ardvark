@@ -58,24 +58,25 @@ check: lint test
 
 # === Spec ===
 
-# Re-fetch the vendored ARD spec files from upstream main, diff against HEAD (no auto-commit)
+# Re-fetch the vendored ARD spec files at a ref (default: upstream main), diff against HEAD (no auto-commit)
 [group('spec')]
-sync-schema:
+sync-schema ref="main":
     #!/usr/bin/env bash
     set -euo pipefail
-    base="https://raw.githubusercontent.com/ards-project/ard-spec/main/spec/schemas"
+    base="https://raw.githubusercontent.com/ards-project/ard-spec/{{ref}}/spec/schemas"
     dir="internal/ard/schema"
-    for f in ai-catalog.schema.json ard.cddl ard.openapi.yaml; do
+    files="ard-entry.schema.json ard.context.jsonld ard.cddl ard.openapi.yaml ai-catalog.schema.json"
+    for f in $files; do
         curl -sf "$base/$f" -o "$dir/$f.new"
     done
-    for f in ai-catalog.schema.json ard.cddl ard.openapi.yaml; do
+    for f in $files; do
         echo "--- $f ---"
         diff -u "$dir/$f" "$dir/$f.new" || true
         mv "$dir/$f.new" "$dir/$f"
     done
     echo
-    echo "Re-vendored from upstream main. If anything changed above, update"
-    echo "the pinned commit hash in $dir/PROVENANCE.md."
+    echo "Re-vendored from upstream {{ref}}. If anything changed above, pin the"
+    echo "commit and update the SHA-256 sums in $dir/PROVENANCE.md."
 
 # === Website ===
 

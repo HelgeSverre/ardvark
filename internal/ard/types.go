@@ -1,6 +1,6 @@
-// Package ard defines Go types for the Agentic Resource Discovery (ARD)
-// ai-catalog.json document format, plus URN parsing for the
-// urn:air:<publisher>:<namespace...>:<name> grammar.
+// Package ard defines Go types for Agentic Resource Discovery (ARD) v0.91
+// manifests and entries, plus URN parsing for the
+// urn:air:<publisher>:<name>[:<kind>] grammar (ARD Appendix C).
 package ard
 
 import (
@@ -11,7 +11,11 @@ import (
 	"golang.org/x/net/idna"
 )
 
-// Catalog is the top-level ai-catalog.json document.
+// Catalog is a manifest of entries: the document served at
+// /.well-known/ard.json (ArdManifest) or the predecessor
+// /.well-known/ai-catalog.json. ARD v0.91 requires only Entries; SpecVersion
+// and Host are transport-defined members that ARD ignores. They are decoded
+// so that legacy catalogs keep their stored metadata.
 type Catalog struct {
 	SpecVersion string   `json:"specVersion"`
 	Host        HostInfo `json:"host"`
@@ -110,37 +114,37 @@ type ProvenanceLink struct {
 	SourceDigest string `json:"sourceDigest,omitempty"`
 }
 
-// URN represents a parsed ARD URN:
-// urn:<nid>:<publisher>:<namespace...>:<name>, where nid is "air" or "ai".
+// URN represents a parsed ARD identifier:
+// urn:<nid>:<publisher>:<name>[:<kind>], where nid is "air" or the legacy
+// "ai". <name> has publisher-defined structure and may contain "/" or ".";
+// <kind> is an optional single component. Neither contains a colon.
 type URN struct {
 	NID       string // "air" or "ai" (lowercased)
-	Publisher string
-	Namespace []string
+	Publisher string // lowercased, ASCII/punycode form
 	Name      string
-}
-
-// String returns the canonical, normalized form of the URN: lowercased NID,
-// ASCII/punycode-normalized publisher, and namespace/name segments as
-// parsed. Two URNs that are case-insensitive-equivalent (and, for IDN
-// publishers, equivalent under IDNA normalization) produce identical
-// String() output, which is what identifier.unique compares on.
-func (u URN) String() string {
-	segments := append([]string{u.Publisher}, u.Namespace...)
-	segments = append(segments, u.Name)
-	return "urn:" + u.NID + ":" + strings.Join(segments, ":")
+	Kind      string // "" when the identifier has no kind component
 }
 
 // urnNIDs are the accepted namespace identifiers. "air" is the identifier in
-// the ARD spec draft; "ai" appears on catalogs already published in the wild
+// the ARD spec; "ai" appears on catalogs already published in the wild
 // (e.g. unlimit.website), so we accept both.
 var urnNIDs = []string{"air", "ai"}
 
-// ParseURN parses an ARD identifier URN of the grammar
-// urn:<nid>:<publisher>:<namespace...>:<name>, where nid is "air" or "ai",
-// publisher is a FQDN, namespace is zero or more colon-separated segments,
-// and name is the mandatory terminal segment.
+// ParseURN parses an ARD identifier of the grammar
+// urn:<nid>:<publisher>:<name>[:<kind>] (ARD v0.91 Appendix C, which adopts
+// AI Catalog's urn:air grammar). nid is "air" or the legacy "ai", and the
+// "urn:<nid>:" prefix is matched case-insensitively. publisher is a FQDN:
+// everything between "urn:<nid>:" and the next colon. After the publisher
+// come one or two components, each drawn from the characters RFC 8141
+// permits in a namespace-specific string (unreserved, sub-delims, "@", "/",
+// and %HH percent-encodings). An identifier with more than three components
+// after "urn:<nid>:" is invalid.
+//
+// ParseURN normalizes the returned Publisher (lowercase, then IDNA A-label
+// form) because it is compared against hosts. Identifier comparison itself
+// is exact and case-sensitive (Appendix C); callers that compare
+// identifiers use the raw string, not the parsed URN.
 func ParseURN(s string) (URN, error) {
-	// RFC 8141: the "urn:" scheme and the NID are case-insensitive.
 	lower := strings.ToLower(s)
 	nid := ""
 	rest := ""
@@ -162,42 +166,68 @@ func ParseURN(s string) (URN, error) {
 	segments := strings.Split(rest, ":")
 	for _, seg := range segments {
 		if seg == "" {
-			return URN{}, fmt.Errorf("ard: invalid urn %q: empty segment not allowed", s)
+			return URN{}, fmt.Errorf("ard: invalid urn %q: empty component not allowed", s)
+		}
+	}
+	switch {
+	case len(segments) < 2:
+		return URN{}, fmt.Errorf("ard: invalid urn %q: requires a publisher and a name", s)
+	case len(segments) > 3:
+		return URN{}, fmt.Errorf("ard: invalid urn %q: has %d components after \"urn:%s:\"; the grammar is <publisher>:<name>[:<kind>] (move namespaces into the name, e.g. \"finance/trader\")", s, len(segments), nid)
+	}
+	for _, seg := range segments[1:] {
+		if err := validateURNComponent(seg); err != nil {
+			return URN{}, fmt.Errorf("ard: invalid urn %q: %w", s, err)
 		}
 	}
 
-	if len(segments) < 2 {
-		return URN{}, fmt.Errorf("ard: invalid urn %q: requires at least publisher and name", s)
-	}
-
-	// DNS names are case-insensitive and the official schema permits an
-	// uppercase publisher, so normalize rather than reject — a capitalized
-	// domain must not force the catalog to "invalid".
+	// DNS names are case-insensitive, so normalize rather than reject — a
+	// capitalized domain must not force the catalog to "invalid".
 	publisher := strings.ToLower(segments[0])
 
 	// IDN publishers may be published in Unicode (U-label) form (e.g.
-	// "café.example"). Normalize to ASCII/punycode (A-label) so downstream
-	// comparisons (schema validation, publisher_matches, dedup) are
-	// consistent regardless of which form a catalog uses. A publisher that
-	// fails IDNA conversion (not a valid IDN) is left as-is; validatePublisher
-	// below still catches the obviously-broken cases.
+	// "café.example"). Normalize to ASCII/punycode (A-label) so publisher
+	// comparisons (schema validation, publisher_matches) are consistent
+	// regardless of which form a catalog uses. A publisher that fails IDNA
+	// conversion (not a valid IDN) is left as-is; validatePublisher below
+	// still catches the obviously-broken cases.
 	if asciiPublisher, err := idna.ToASCII(publisher); err == nil {
 		publisher = asciiPublisher
 	}
-
-	name := segments[len(segments)-1]
-	namespace := segments[1 : len(segments)-1]
-
 	if err := validatePublisher(publisher); err != nil {
 		return URN{}, fmt.Errorf("ard: invalid urn %q: %w", s, err)
 	}
 
-	return URN{
-		NID:       nid,
-		Publisher: publisher,
-		Namespace: namespace,
-		Name:      name,
-	}, nil
+	u := URN{NID: nid, Publisher: publisher, Name: segments[1]}
+	if len(segments) == 3 {
+		u.Kind = segments[2]
+	}
+	return u, nil
+}
+
+// validateURNComponent checks that a <name> or <kind> component uses only
+// the characters the ARD schema's identifier pattern allows: RFC 3986
+// unreserved and sub-delims characters, "@", "/", and %HH percent-encodings.
+func validateURNComponent(c string) error {
+	for i := 0; i < len(c); i++ {
+		b := c[i]
+		switch {
+		case b >= 'a' && b <= 'z', b >= 'A' && b <= 'Z', b >= '0' && b <= '9':
+		case strings.IndexByte("-._~!$&'()*+,;=@/", b) >= 0:
+		case b == '%':
+			if i+2 >= len(c) || !isHex(c[i+1]) || !isHex(c[i+2]) {
+				return fmt.Errorf("component %q has a malformed percent-encoding", c)
+			}
+			i += 2
+		default:
+			return fmt.Errorf("component %q contains %q, which is not allowed in a URN", c, string(b))
+		}
+	}
+	return nil
+}
+
+func isHex(b byte) bool {
+	return (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')
 }
 
 // normalizeIdentifierPublisherASCII rewrites just the publisher segment of a

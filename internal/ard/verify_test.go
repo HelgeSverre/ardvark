@@ -40,12 +40,12 @@ func TestVerify_SchemaValidation(t *testing.T) {
 		raw  string
 	}{
 		{
-			name: "missing required specVersion",
-			raw:  `{"entries": []}`,
+			name: "missing required entries",
+			raw:  `{"specVersion": "1.0"}`,
 		},
 		{
-			name: "wrong specVersion enum value",
-			raw:  `{"specVersion": "2.0", "entries": []}`,
+			name: "entries is not an array",
+			raw:  `{"entries": {}}`,
 		},
 		{
 			name: "entry missing required fields",
@@ -93,24 +93,25 @@ func TestVerify_SchemaValidationPasses(t *testing.T) {
 	}
 }
 
-func TestCheckSpecVersion(t *testing.T) {
-	tests := []struct {
-		name    string
-		version string
-		want    bool
-	}{
-		{"correct version", "1.0", true},
-		{"wrong version", "2.0", false},
-		{"empty version", "", false},
+// ARD v0.91 §5.1: a manifest needs only an entries array; every other
+// top-level member (specVersion, host, ...) is transport-defined and ignored.
+func TestVerify_TopLevelMembersIgnored(t *testing.T) {
+	entry := `{"identifier":"urn:air:example.com:server/weather","displayName":"W",
+		"type":"application/mcp-server-card+json","url":"https://example.com/w.json",
+		"representativeQueries":["one","two"]}`
+	docs := map[string]string{
+		"entries only (v0.91 ard.json)": `{"entries":[` + entry + `]}`,
+		"specVersion 1.0 and host":      `{"specVersion":"1.0","host":{"displayName":"H"},"entries":[` + entry + `]}`,
+		"specVersion 0.9":               `{"specVersion":"0.9","entries":[` + entry + `]}`,
+		"unknown top-level member":      `{"collections":[],"entries":[` + entry + `]}`,
+		"empty entries":                 `{"entries":[]}`,
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			c := checkSpecVersion(Catalog{SpecVersion: tt.version})
-			if c.CheckID != "catalog.spec_version" || c.Severity != SeverityError || c.Subject != "catalog" {
-				t.Fatalf("check = %+v, want catalog.spec_version/error/catalog", c)
-			}
-			if c.Passed != tt.want {
-				t.Fatalf("Passed = %v, want %v", c.Passed, tt.want)
+	for name, raw := range docs {
+		t.Run(name, func(t *testing.T) {
+			for _, report := range []Report{Verify([]byte(raw), "example.com"), VerifyStrict([]byte(raw), "example.com")} {
+				if report.Verdict != VerdictValid {
+					t.Fatalf("Verdict = %q, want %q; checks: %+v", report.Verdict, VerdictValid, report.Checks)
+				}
 			}
 		})
 	}
@@ -251,7 +252,15 @@ func TestCheckMediaType(t *testing.T) {
 		{"ai skill", "application/ai-skill", true},
 		{"ai skill markdown", "application/ai-skill+md", true},
 		{"ai skill json wild form", "application/ai-skill+json", true},
-		{"unknown type", "application/x-custom+json", false},
+		{"agent card (v0.91 §3.3)", "application/agent-card+json", true},
+		{"agent plugins zip (v0.91 §3.3)", "application/agent-plugins+zip", true},
+		{"agent plugins gzip (v0.91 §3.3)", "application/agent-plugins+gzip", true},
+		{"agent skills zip (v0.91 §3.3)", "application/agent-skills+zip", true},
+		{"markdown skill profile (v0.91 §3.3)", `text/markdown; profile="urn:air:agent-skills"`, true},
+		{"application extension type passes", "application/x-custom+json", true},
+		{"octet-stream is an application extension type", "application/octet-stream", true},
+		{"unknown non-application type", "x-custom/thing", false},
+		{"malformed type", "not a media type", false},
 		{"empty type", "", false},
 	}
 	for _, tt := range tests {
@@ -397,50 +406,26 @@ func TestVerify_DuplicateIdentifiers(t *testing.T) {
 	}
 }
 
-// identifier.unique must compare on the normalized parsed URN, not the raw
-// string, so case-insensitive-equivalent URNs are caught as duplicates.
-func TestVerify_DuplicateIdentifiers_CaseInsensitiveNormalization(t *testing.T) {
-	raw := `{
-		"specVersion": "1.0",
-		"entries": [
-			{
-				"identifier": "urn:air:Example.com:agents:a",
-				"displayName": "A",
-				"type": "application/a2a-agent-card+json",
-				"url": "https://example.com/a.json",
-				"representativeQueries": ["one", "two"]
-			},
-			{
-				"identifier": "URN:AIR:example.COM:agents:a",
-				"displayName": "A dup, different casing",
-				"type": "application/a2a-agent-card+json",
-				"url": "https://example.com/a2.json",
-				"representativeQueries": ["one", "two"]
-			}
-		]
-	}`
-	report := Verify([]byte(raw), "example.com")
-	c, ok := checkByID(report.Checks, "identifier.unique", "catalog")
-	if !ok {
-		t.Fatalf("expected identifier.unique check, got %+v", report.Checks)
+// ARD v0.91 Appendix C compares identifiers as complete strings,
+// case-sensitively and without normalization, and forbids substituting a
+// generic URN equivalence function. Identifiers that differ only in case are
+// therefore different identifiers, not duplicates.
+func TestCheckIdentifierUnique_ExactStringComparison(t *testing.T) {
+	distinct := []Entry{
+		{Identifier: "urn:air:example.com:agents/a"},
+		{Identifier: "urn:air:Example.com:agents/a"},
+		{Identifier: "URN:AIR:example.com:agents/a"},
+		{Identifier: "urn:air:example.com:Agents/a"},
+		{Identifier: "urn:air:example.com:agents/a:skill"},
 	}
-	if c.Passed {
-		t.Fatalf("identifier.unique check = %+v, want failed (case-insensitive duplicate)", c)
+	if c := checkIdentifierUnique(Catalog{Entries: distinct}); !c.Passed {
+		t.Fatalf("checkIdentifierUnique(case variants) = %+v, want passed", c)
 	}
-}
 
-// A publisher domain differing only by case must still be treated as a
-// duplicate via checkIdentifierUnique directly (belt-and-suspenders for the
-// Verify-level test above).
-func TestCheckIdentifierUnique_CaseInsensitiveNormalization(t *testing.T) {
-	entries := []Entry{
-		{Identifier: "urn:air:Example.com:agents:a"},
-		{Identifier: "urn:AIR:example.com:AGENTS:a"}, // different namespace case: NOT a duplicate
-		{Identifier: "URN:air:example.COM:agents:a"}, // same as entry 1 modulo case: duplicate
-	}
-	c := checkIdentifierUnique(Catalog{Entries: entries})
-	if c.Passed {
-		t.Fatalf("checkIdentifierUnique = %+v, want failed", c)
+	dup := append(distinct, Entry{Identifier: "urn:air:example.com:agents/a:skill"})
+	c := checkIdentifierUnique(Catalog{Entries: dup})
+	if c.Passed || !strings.Contains(c.Message, "urn:air:example.com:agents/a:skill") {
+		t.Fatalf("checkIdentifierUnique(exact duplicate) = %+v, want failed naming the duplicate", c)
 	}
 }
 
@@ -531,18 +516,18 @@ func TestVerify_IDNPublisherUnicodeForm(t *testing.T) {
 }
 
 // Once JSON Schema validation has already failed for a catalog, semantic
-// checks that duplicate a schema-expressible constraint (spec_version,
-// value_or_reference, urn.format) must not also emit a row for the same
+// checks that duplicate a schema-expressible constraint (value_or_reference,
+// urn.format) must not also emit a row for the same
 // defect, while checks that find genuinely additional problems (duplicate
 // identifiers, publisher mismatch, queries count, media type) still run.
 func TestVerify_SemanticChecksDoNotDoubleReportSchemaFailures(t *testing.T) {
 	raw := `{
-		"specVersion": "2.0",
 		"entries": [{
 			"identifier": "urn:air:example.com:agents:a",
 			"displayName": "A",
-			"type": "application/x-custom+json",
-			"url": "https://example.com/a.json"
+			"type": "x-custom/thing",
+			"url": "https://example.com/a.json",
+			"data": {}
 		}]
 	}`
 	report := Verify([]byte(raw), "aggregator.net")
@@ -551,14 +536,11 @@ func TestVerify_SemanticChecksDoNotDoubleReportSchemaFailures(t *testing.T) {
 		t.Fatalf("Verdict = %q, want %q", report.Verdict, VerdictInvalid)
 	}
 	if _, ok := checkByID(report.Checks, "schema.validation", ""); !ok {
-		t.Fatalf("expected a schema.validation check for the bad specVersion, got %+v", report.Checks)
+		t.Fatalf("expected a schema.validation check for url and data both present, got %+v", report.Checks)
 	}
-	// catalog.spec_version, entry.value_or_reference, and urn.format
-	// duplicate what schema.validation already reported; they must be
-	// skipped once schema validation has failed.
-	if c, ok := checkByID(report.Checks, "catalog.spec_version", ""); ok {
-		t.Fatalf("catalog.spec_version should be skipped once schema validation fails, got %+v", c)
-	}
+	// entry.value_or_reference and urn.format duplicate what
+	// schema.validation already reported; they must be skipped once schema
+	// validation has failed.
 	if c, ok := checkByID(report.Checks, "entry.value_or_reference", ""); ok {
 		t.Fatalf("entry.value_or_reference should be skipped once schema validation fails, got %+v", c)
 	}
@@ -619,7 +601,7 @@ func TestVerify_WarningsOnlyIsValidWithWarnings(t *testing.T) {
 		"entries": [{
 			"identifier": "urn:air:aggregator.net:agents:a",
 			"displayName": "A",
-			"type": "application/x-custom+json",
+			"type": "x-custom/thing",
 			"url": "https://example.com/a.json",
 			"representativeQueries": ["one", "two"]
 		}]
@@ -728,7 +710,7 @@ func TestVerify_MediaType_MessageIncludesKindAndFormat(t *testing.T) {
 
 func TestVerify_MediaType_UnknownStillWarns(t *testing.T) {
 	raw := []byte(`{"specVersion":"1.0","host":{"displayName":"H"},"entries":[
-		{"identifier":"urn:air:example.com:x:y","displayName":"Y","type":"application/octet-stream","url":"https://example.com/y.bin"}
+		{"identifier":"urn:air:example.com:x:y","displayName":"Y","type":"video/x-custom","url":"https://example.com/y.bin"}
 	]}`)
 	report := Verify(raw, "example.com")
 	c, ok := checkByID(report.Checks, "entry.media_type", "urn:air:example.com:x:y")
@@ -828,10 +810,11 @@ func TestVerify_LenientAcceptsExplicitNullData_StrictRejects(t *testing.T) {
 	}
 }
 
-// A malformed "uri" (host.documentationUrl) and a malformed "date-time"
+// A malformed "uri" (entry.url) and a malformed "date-time"
 // (entry.updatedAt) are format-assertion failures: lenient mode downgrades
 // them to warnings (valid_with_warnings), strict mode reports them as
-// errors (invalid).
+// errors (invalid). A malformed host.documentationUrl is not reported at
+// all: host is a transport-defined member that ARD ignores.
 func TestVerify_MalformedFormats_LenientWarnsStrictInvalid(t *testing.T) {
 	raw := `{
 		"specVersion": "1.0",
@@ -840,7 +823,7 @@ func TestVerify_MalformedFormats_LenientWarnsStrictInvalid(t *testing.T) {
 			"identifier": "urn:air:example.com:tool:x",
 			"displayName": "X",
 			"type": "application/mcp-server-card+json",
-			"url": "https://example.com/x.json",
+			"url": "not a uri",
 			"updatedAt": "not-a-date-time",
 			"representativeQueries": ["one", "two"]
 		}]
@@ -862,6 +845,11 @@ func TestVerify_MalformedFormats_LenientWarnsStrictInvalid(t *testing.T) {
 	if !sawWarning {
 		t.Fatalf("lenient Verify: expected at least one downgraded schema.validation warning, got %+v", lenient.Checks)
 	}
+	for _, c := range lenient.Checks {
+		if strings.Contains(c.Message, "/host") {
+			t.Fatalf("host is ignored by ARD; got check %+v", c)
+		}
+	}
 
 	strict := VerifyStrict([]byte(raw), "example.com")
 	if strict.Verdict != VerdictInvalid {
@@ -874,11 +862,10 @@ func TestVerify_MalformedFormats_LenientWarnsStrictInvalid(t *testing.T) {
 	}
 }
 
-// representativeQueries with a single item is below the schema's minItems:2:
-// lenient mode downgrades this to a warning (valid_with_warnings, via the
-// semantic queries.count check, without also emitting a duplicate
-// schema-level row), while strict mode reports it as a schema error.
-func TestVerify_QueriesCountBelowMinimum_LenientWarnsStrictInvalid(t *testing.T) {
+// ARD v0.91 §4.2/§D.2: representativeQueries outside 2-5 is a conformance
+// warning, not a schema failure, so a single query is valid_with_warnings in
+// both lenient and strict mode.
+func TestVerify_QueriesCountBelowMinimum_WarnsInBothModes(t *testing.T) {
 	raw := `{
 		"specVersion": "1.0",
 		"entries": [{
@@ -890,22 +877,19 @@ func TestVerify_QueriesCountBelowMinimum_LenientWarnsStrictInvalid(t *testing.T)
 		}]
 	}`
 
-	lenient := Verify([]byte(raw), "example.com")
-	if lenient.Verdict != VerdictValidWithWarnings {
-		t.Fatalf("lenient Verdict = %q, want %q; checks: %+v", lenient.Verdict, VerdictValidWithWarnings, lenient.Checks)
-	}
-	for _, c := range lenient.Checks {
-		if c.CheckID == "schema.validation" && strings.Contains(c.Message, "representativeQueries") {
-			t.Fatalf("lenient Verify: representativeQueries minItems failure should be dropped (queries.count already covers it), got %+v", c)
+	for mode, report := range map[string]Report{
+		"lenient": Verify([]byte(raw), "example.com"),
+		"strict":  VerifyStrict([]byte(raw), "example.com"),
+	} {
+		if report.Verdict != VerdictValidWithWarnings {
+			t.Fatalf("%s Verdict = %q, want %q; checks: %+v", mode, report.Verdict, VerdictValidWithWarnings, report.Checks)
 		}
-	}
-	if c, ok := checkByID(lenient.Checks, "queries.count", "urn:air:example.com:tool:x"); !ok || c.Passed {
-		t.Fatalf("lenient Verify: expected a failed queries.count warning, got %+v", c)
-	}
-
-	strict := VerifyStrict([]byte(raw), "example.com")
-	if strict.Verdict != VerdictInvalid {
-		t.Fatalf("strict Verdict = %q, want %q; checks: %+v", strict.Verdict, VerdictInvalid, strict.Checks)
+		if c, ok := checkByID(report.Checks, "schema.validation", ""); ok {
+			t.Fatalf("%s: unexpected schema.validation failure %+v", mode, c)
+		}
+		if c, ok := checkByID(report.Checks, "queries.count", "urn:air:example.com:tool:x"); !ok || c.Passed {
+			t.Fatalf("%s: expected a failed queries.count warning, got %+v", mode, c)
+		}
 	}
 }
 
@@ -980,14 +964,21 @@ func assertPropertyNamesMatch(t *testing.T, label string, schemaProps []string, 
 	}
 }
 
-// TestSchema_MatchesGoTypes walks the embedded vendored schema's root and
-// $defs property sets and asserts they exactly match the json struct tags
-// reflected off the corresponding ard Go types. A re-vendored schema whose
-// shape has drifted from the Go types turns this test red instead of
-// silently producing a mismatch at runtime.
+// TestSchema_MatchesGoTypes walks the embedded ard-entry.schema.json and
+// asserts its EntryFields, TrustManifest, trustSchema, attestation, and
+// provenance property sets exactly match the json struct tags reflected off
+// the corresponding ard Go types. A re-vendored schema whose shape has
+// drifted from the Go types turns this test red instead of silently
+// producing a mismatch at runtime.
+//
+// Two known differences are applied before comparing: "@context" and "@id"
+// are JSON-LD members kept verbatim in Entry.Raw rather than modeled as
+// fields, and the schema spells the trust manifest property "TrustManifest"
+// where the spec text, base context, and published entries use
+// "trustManifest" (an upstream inconsistency; see checkTrustIdentity).
 func TestSchema_MatchesGoTypes(t *testing.T) {
 	var schema map[string]any
-	if err := json.Unmarshal(catalogSchemaJSON, &schema); err != nil {
+	if err := json.Unmarshal(entrySchemaJSON, &schema); err != nil {
 		t.Fatalf("unmarshal embedded schema: %v", err)
 	}
 
@@ -1021,23 +1012,36 @@ func TestSchema_MatchesGoTypes(t *testing.T) {
 		return items
 	}
 
-	assertPropertyNamesMatch(t, "root (Catalog)", schemaPropertyNames(t, schema), reflect.TypeOf(Catalog{}))
-	assertPropertyNamesMatch(t, "root.host (HostInfo)", schemaPropertyNames(t, nodeProp(schema, "host")), reflect.TypeOf(HostInfo{}))
+	var entryProps []string
+	for _, name := range schemaPropertyNames(t, def("EntryFields")) {
+		switch name {
+		case "@context", "@id":
+			continue
+		case "TrustManifest":
+			name = "trustManifest"
+		}
+		entryProps = append(entryProps, name)
+	}
+	sort.Strings(entryProps)
+	assertPropertyNamesMatch(t, "$defs.EntryFields (Entry)", entryProps, reflect.TypeOf(Entry{}))
 
-	catalogEntry := def("catalogEntry")
-	assertPropertyNamesMatch(t, "$defs.catalogEntry (Entry)", schemaPropertyNames(t, catalogEntry), reflect.TypeOf(Entry{}))
+	trustManifest := def("TrustManifest")
+	assertPropertyNamesMatch(t, "$defs.TrustManifest (TrustManifest)", schemaPropertyNames(t, trustManifest), reflect.TypeOf(TrustManifest{}))
 
-	trustManifest := def("trustManifest")
-	assertPropertyNamesMatch(t, "$defs.trustManifest (TrustManifest)", schemaPropertyNames(t, trustManifest), reflect.TypeOf(TrustManifest{}))
-
-	trustSchema := def("trustSchema")
-	assertPropertyNamesMatch(t, "$defs.trustSchema (TrustSchema)", schemaPropertyNames(t, trustSchema), reflect.TypeOf(TrustSchema{}))
+	trustSchema := nodeProp(trustManifest, "trustSchema")
+	assertPropertyNamesMatch(t, "$defs.TrustManifest.trustSchema (TrustSchema)", schemaPropertyNames(t, trustSchema), reflect.TypeOf(TrustSchema{}))
 
 	attestationItems := itemsOf(nodeProp(trustManifest, "attestations"))
-	assertPropertyNamesMatch(t, "$defs.trustManifest.attestations items (Attestation)", schemaPropertyNames(t, attestationItems), reflect.TypeOf(Attestation{}))
+	assertPropertyNamesMatch(t, "$defs.TrustManifest.attestations items (Attestation)", schemaPropertyNames(t, attestationItems), reflect.TypeOf(Attestation{}))
 
 	provenanceItems := itemsOf(nodeProp(trustManifest, "provenance"))
-	assertPropertyNamesMatch(t, "$defs.trustManifest.provenance items (ProvenanceLink)", schemaPropertyNames(t, provenanceItems), reflect.TypeOf(ProvenanceLink{}))
+	assertPropertyNamesMatch(t, "$defs.TrustManifest.provenance items (ProvenanceLink)", schemaPropertyNames(t, provenanceItems), reflect.TypeOf(ProvenanceLink{}))
+
+	// ArdManifest requires only entries; Catalog's other fields are legacy
+	// transport members that ARD ignores.
+	if got := schemaPropertyNames(t, def("ArdManifest")); !reflect.DeepEqual(got, []string{"entries"}) {
+		t.Fatalf("$defs.ArdManifest properties = %v, want [entries]", got)
+	}
 }
 
 // queries.count must not fire for container/pointer entries (nested catalogs
@@ -1059,5 +1063,83 @@ func TestVerify_QueriesCountSkipsPointerEntries(t *testing.T) {
 	}
 	if report.Verdict == VerdictInvalid {
 		t.Fatalf("pointer-only catalog should not be invalid, got %s", report.Verdict)
+	}
+}
+
+// A manifest written to ARD v0.91 — no specVersion or host, "/" in names, an
+// optional <kind>, @context on entries, namespaced extension terms — must
+// verify valid in both modes. Entries are taken from the spec's §4.4 and
+// Appendix C examples.
+func TestVerify_ARDv091Manifest_ValidInBothModes(t *testing.T) {
+	raw, err := os.ReadFile("testdata/ard-v091-manifest.json")
+	if err != nil {
+		t.Fatalf("read fixture: %v", err)
+	}
+	for mode, report := range map[string]Report{
+		"lenient": Verify(raw, "acme.com"),
+		"strict":  VerifyStrict(raw, "acme.com"),
+	} {
+		if report.Verdict != VerdictValid {
+			var failed []Check
+			for _, c := range report.Checks {
+				if !c.Passed {
+					failed = append(failed, c)
+				}
+			}
+			t.Fatalf("%s Verdict = %q, want %q; failed checks: %+v", mode, report.Verdict, VerdictValid, failed)
+		}
+	}
+}
+
+// Appendix C: an identifier with more than three components after
+// "urn:air:" is invalid. This was the pre-v0.91 multi-segment namespace form.
+func TestVerify_FourComponentIdentifierInvalid(t *testing.T) {
+	raw := []byte(`{"entries":[{"identifier":"urn:air:example.com:tools:search:web","displayName":"W",
+		"type":"application/mcp-server-card+json","url":"https://example.com/w.json",
+		"representativeQueries":["one","two"]}]}`)
+	for mode, report := range map[string]Report{
+		"lenient": Verify(raw, "example.com"),
+		"strict":  VerifyStrict(raw, "example.com"),
+	} {
+		if report.Verdict != VerdictInvalid {
+			t.Fatalf("%s Verdict = %q, want %q; checks: %+v", mode, report.Verdict, VerdictInvalid, report.Checks)
+		}
+	}
+	// Without schema validation in the way, urn.format names the cause.
+	_, err := ParseURN("urn:air:example.com:tools:search:web")
+	c := checkURNFormat(err, "s")
+	if c.Passed || !strings.Contains(c.Message, "4 components") {
+		t.Fatalf("urn.format = %+v, want failure naming the component count", c)
+	}
+}
+
+// §4.5: ARD requires trustManifest.identity. The vendored schema does not
+// enforce it (it declares "TrustManifest", not "trustManifest"), so the
+// entry.trust_identity check does.
+func TestVerify_TrustManifestIdentity(t *testing.T) {
+	doc := func(trust string) []byte {
+		return []byte(`{"entries":[{"identifier":"urn:air:example.com:a","displayName":"A",
+			"type":"application/mcp-server-card+json","url":"https://example.com/a.json",
+			"representativeQueries":["one","two"],"trustManifest":` + trust + `}]}`)
+	}
+	missing := Verify(doc(`{"identityType":"https"}`), "example.com")
+	if c, ok := checkByID(missing.Checks, "entry.trust_identity", "urn:air:example.com:a"); !ok || c.Passed || c.Severity != SeverityError || c.EntryIndex != 0 {
+		t.Fatalf("missing identity: entry.trust_identity = %+v (found %v), want failed error on entry 0", c, ok)
+	}
+	if missing.Verdict != VerdictInvalid {
+		t.Fatalf("missing identity: Verdict = %q, want %q", missing.Verdict, VerdictInvalid)
+	}
+
+	present := Verify(doc(`{"identity":"https://example.com"}`), "example.com")
+	if c, ok := checkByID(present.Checks, "entry.trust_identity", ""); !ok || !c.Passed {
+		t.Fatalf("identity present: entry.trust_identity = %+v (found %v), want passed", c, ok)
+	}
+	if present.Verdict != VerdictValid {
+		t.Fatalf("identity present: Verdict = %q, want %q", present.Verdict, VerdictValid)
+	}
+
+	absent := Verify(doc(`null`), "example.com")
+	if c, ok := checkByID(absent.Checks, "entry.trust_identity", ""); ok {
+		t.Fatalf("no trustManifest: unexpected entry.trust_identity %+v", c)
 	}
 }

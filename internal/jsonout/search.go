@@ -82,8 +82,8 @@ type StoredCheck struct {
 // with its catalog and serving-host context.
 type EntryDetail struct {
 	EntrySummary
-	URNNamespace      string        `json:"urn_namespace,omitempty"`
 	URNName           string        `json:"urn_name,omitempty"`
+	URNKind           string        `json:"urn_kind,omitempty"`
 	HasEmbeddedData   bool          `json:"has_embedded_data"`
 	EntryUpdatedAt    string        `json:"entry_updated_at,omitempty"`
 	CapabilitiesJSON  string        `json:"capabilities_json,omitempty"`
@@ -410,8 +410,8 @@ func entryDetail(entry store.CatalogEntry, cat store.Catalog, domain store.Domai
 			Tags:                  decodeStringList(entry.Tags),
 			RepresentativeQueries: decodeStringList(entry.RepresentativeQueries),
 		},
-		URNNamespace:      entry.URNNamespace,
 		URNName:           entry.URNName,
+		URNKind:           entry.URNKind,
 		HasEmbeddedData:   entry.HasEmbeddedData,
 		EntryUpdatedAt:    entry.EntryUpdatedAt,
 		CapabilitiesJSON:  entry.Capabilities,
