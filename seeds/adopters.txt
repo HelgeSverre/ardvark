@@ -1,20 +1,28 @@
-# Known ARD adopters — hosts confirmed to publish /.well-known/ai-catalog.json
-# (last verified 2026-07-15 with `ardvark probe`). Use as a starter frontier:
+# Known ARD adopters — hosts confirmed to publish an ARD manifest at
+# /.well-known/ard.json or the predecessor /.well-known/ai-catalog.json
+# (last verified 2026-12-01 with `ardvark verify`, ARD v0.91 rules).
+# Use as a starter frontier:
 #
 #   ardvark crawl --list seeds/adopters.txt
 #
 # Verdicts move as publishers update their catalogs; re-verify with
-# `ardvark verify https://<host>/.well-known/ai-catalog.json`.
+# `ardvark probe <host>` and `ardvark verify <manifest-url>`.
 
 # valid
-huggingface.co
+desvela.ai
+desvela.dev
 humanshot.dev
+nevermined.app
+ora.ai
 unlimit.website
 
-# valid_with_warnings (unrecognized media types)
+# valid_with_warnings
+ai-catalog.outshift.io
 clickhouse.com
-
-# published but failing schema validation at last check
-zapier.com
+huggingface-hf-discover.hf.space
+huggingface.co
 neon.tech
+
+# invalid at last check
 mcp.airshelf.ai
+zapier.com
