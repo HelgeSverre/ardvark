@@ -12,6 +12,7 @@ unlimit.website
 
 # valid_with_warnings (unrecognized media types)
 clickhouse.com
+humanshot.dev
 
 # published but failing schema validation at last check
 zapier.com
