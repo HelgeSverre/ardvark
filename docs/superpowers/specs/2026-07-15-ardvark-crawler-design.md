@@ -139,8 +139,11 @@ time: hosts probed within the freshness window and URLs already fetched
 | Logging | stdlib `log/slog` | JSON handler → JSONL file; text handler → stderr. No dependency. |
 | CT log client | `google/certificate-transparency-go` | RFC 6962 client + MerkleTreeLeaf/X.509 parsing for `seed ct`; hand-rolling TLS-encoded leaf parsing is not worth it. Also parses the Google log-list JSON for dynamic shard resolution. |
 
-The official `ai-catalog.schema.json` is vendored into the repo, pinned to a
-spec version, with provenance noted (source URL + commit).
+The official ARD schema files are vendored into the repo, pinned to a spec
+commit, with provenance noted (source URL, commit, SHA-256) in
+`internal/ard/schema/PROVENANCE.md`. Since 0.8.0 the authoritative schema is
+ARD v0.91's `ard-entry.schema.json`; the predecessor `ai-catalog.schema.json`
+is kept for reference only.
 
 ## Data model
 
@@ -174,8 +177,10 @@ re-crawling.
   spec_version, host_display_name, host_identifier, raw_json, content_hash
   (sha256), fetched_at, verification_status (`valid | valid_with_warnings |
   invalid`).
-- **catalog_entries** — id, catalog_id, urn, urn_publisher, urn_namespace,
-  urn_name (parsed segments for filtering), display_name, media_type,
+- **catalog_entries** — id, catalog_id, urn, urn_publisher, urn_name,
+  urn_kind (parsed components of `urn:air:<publisher>:<name>[:<kind>]`, for
+  filtering; databases created before 0.8.0 keep an unused urn_namespace
+  column), display_name, media_type,
   ref_url, has_embedded_data, description, version, entry_updated_at,
   tags (JSON), capabilities (JSON), representative_queries (JSON),
   trust_manifest (JSON, verbatim), raw_json, source (`catalog | registry`),
@@ -209,20 +214,22 @@ Per catalog, in order, all results recorded to `verification_checks`:
 
 1. **Transport checks** (warnings): JSON content type, size within cap,
    valid UTF-8.
-2. **JSON Schema** — official `ai-catalog.schema.json`; each schema failure
-   becomes a check row with instance location + message.
+2. **JSON Schema** — the `ArdManifest` definition of the official ARD v0.91
+   `ard-entry.schema.json`, which validates each entry as an `ArdEntry`;
+   each schema failure becomes a check row with instance location + message.
+   Top-level members other than `entries` are ignored.
 3. **Semantic checks** — independent Go functions for rules the schema
    cannot express:
 
 | check_id | Severity | Rule |
 |----------|----------|------|
-| `catalog.spec_version` | error | `specVersion` must be `"1.0"` |
 | `entry.value_or_reference` | error | exactly one of `url` / `data` |
-| `urn.format` | error | `urn:air:` or `urn:ai:` `<publisher>:<namespace…>:<name>` grammar, RFC 8141 (both NIDs accepted; `ai` appears on catalogs already published in the wild) |
-| `identifier.unique` | error | no duplicate URNs within a catalog |
+| `urn.format` | error | `urn:air:<publisher>:<name>[:<kind>]` grammar (ARD v0.91 Appendix C), RFC 8141 component characters; the legacy `urn:ai:` NID is also accepted because it appears on catalogs already published in the wild |
+| `identifier.unique` | error | no duplicate identifiers within a catalog, compared as exact case-sensitive strings |
+| `entry.trust_identity` | error | a `trustManifest` must carry `identity` (§4.5; the published schema misspells the property, so this is checked in code) |
 | `urn.publisher_matches` | warning | URN publisher domain ≠ serving domain (legit for aggregators, flagged) |
 | `queries.count` | warning | 2–5 `representativeQueries` recommended |
-| `entry.media_type` | warning | unrecognized ARD media type (spec says do not enforce strictly) |
+| `entry.media_type` | warning | malformed media type, or an unrecognized non-`application` type (well-formed `application/*` extension types pass) |
 
 4. **Verdict roll-up:** any failed error-severity check → `invalid`; only
    warnings → `valid_with_warnings`; else `valid`. Invalid catalogs are

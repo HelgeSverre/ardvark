@@ -2,7 +2,8 @@
 # ardvark CLI skill
 
 Teach an agent to install, run, and query `ardvark` — a crawler that finds
-ARD (Agentic Resource Discovery) `ai-catalog.json` documents on the web,
+ARD (Agentic Resource Discovery) manifests (`ard.json`, and the predecessor
+`ai-catalog.json`) on the web,
 verifies them against the spec, and indexes them into SQLite/MySQL/Postgres
 plus a JSONL event log.
 
@@ -27,7 +28,7 @@ machine-readable output instead of the human table.
 ```sh
 # Verify one catalog — local file or remote URL. Exits 1 if the verdict is invalid.
 ardvark verify ./my-catalog.json
-ardvark verify https://example.com/.well-known/ai-catalog.json
+ardvark verify https://example.com/.well-known/ard.json
 
 # Re-verify every catalog already in the database (after a spec/schema update)
 ardvark verify --stored
@@ -55,7 +56,7 @@ ardvark stats
 
 # Search indexed entries and read stored catalog data
 ardvark search "database agent" --verdict valid --json
-ardvark get entry urn:air:example.com:tools:search --json
+ardvark get entry urn:air:example.com:tools/search --json
 ardvark get catalog 42 --json
 
 # Dump discovered resources with verification status
@@ -82,13 +83,20 @@ rolled-up verdict:
   failed (e.g. URN publisher doesn't match the serving domain, fewer than
   2 `representativeQueries`, an unrecognized media type)
 - `invalid` — an error-severity check failed (bad JSON, schema violation,
-  malformed URN, duplicate identifiers, both/neither of `url`/`data`)
+  malformed URN, duplicate identifiers, both/neither of `url`/`data`, a
+  `trustManifest` without `identity`)
+
+Identifiers follow ARD v0.91: `urn:air:<publisher>:<name>[:<kind>]`, where
+`<name>` may contain `/` (`urn:air:example.com:finance/trader`) and more
+than three components after `urn:air:` is invalid. Identifiers are compared
+as exact, case-sensitive strings. A manifest needs only `entries`;
+`specVersion` and `host` are ignored.
 
 Exit code: `0` for `valid` and `valid_with_warnings`, `1` for `invalid` (and
 for `--stored` if any stored catalog comes back invalid). Script against it:
 
 ```sh
-if ardvark verify https://example.com/.well-known/ai-catalog.json; then
+if ardvark verify https://example.com/.well-known/ard.json; then
   echo "catalog is at least valid_with_warnings"
 fi
 ```

@@ -83,7 +83,7 @@ ardvark checks a host for an ARD catalog through four mechanisms. Each is attemp
 1.  The well-known path: `/.well-known/ard.json` first, falling back to `/.well-known/ai-catalog.json`. The two are aliases for the same resource, so the first one that answers wins and the second is not requested.
 2.  `Agentmap:` directive in `robots.txt` — a pointer to a catalog served from somewhere else.
 3.  `<link rel="ard">` (or the legacy `rel="ai-catalog"`) tag on a crawled page — found while spidering during `ardvark crawl` (not tried by `ardvark probe`, which does no HTML spidering).
-4.  An ARD catalog embedded inline in a page as `<script type="application/ld+json">` — also spidering-only. Unrelated JSON-LD (Schema.org `Organization` markup and the like) is ignored.
+4.  ARD JSON-LD embedded in a page as `<script type="application/ld+json">` — also spidering-only. Both a whole manifest and standalone entries (ARD v0.91 in-page markup) are recognized: an entry needs a `urn:air:` identifier with a `type` and a `url` or `data`, or the ARD base context in its `@context`. The standalone entries in one script block are ingested together as one manifest. Unrelated JSON-LD (Schema.org `Organization` markup and the like) is ignored.
 
 DNS Service Binding discovery is not implemented.
 
@@ -93,13 +93,13 @@ Every probe is recorded regardless of outcome, one row per attempt:
 -   **miss** — the location returned 404 (or equivalent); nothing published there.
 -   **err** — the request itself failed (timeout, connection error, malformed response) before a hit/miss could be determined.
 
-A hit that resolves to a valid catalog is then recursed into: nested catalogs are followed up to `ard.maxCatalogDepth`, entries pointing at artifact documents (agent cards, MCP server cards) are fetched, and entries pointing at registries are harvested via `POST /search`, including registry referrals, up to `registry.maxReferralDepth`.
+A hit that resolves to a valid catalog is then recursed into: nested catalogs are followed up to `ard.maxCatalogDepth`, entries pointing at artifact documents (agent cards, MCP server cards) are fetched, and entries pointing at registries are harvested — first through the optional `GET /agents` list endpoint when the registry offers it, then through `POST /search` with a broad query text (Search requires text) — including registry referrals, up to `registry.maxReferralDepth`. Search is relevance-ranked, so on a registry without `GET /agents` the harvest is a sample of its index, not a full export. As ARD v0.91 §5.3 specifies, a registry entry's `url` is a base URL to which `/search` is appended, while a referral's `url` is the complete search endpoint and is used as-is.
 
 ## Verification & verdicts
 
-Every fetched catalog is run through the same pipeline `ardvark verify` exposes standalone: official JSON Schema validation (Draft 2020-12) against the vendored ARD spec schema, followed by seven semantic checks the schema can't express. Each check is recorded pass/fail with a message — a report card per catalog, stored in `verification_checks`.
+Every fetched catalog is run through the same pipeline `ardvark verify` exposes standalone: official JSON Schema validation (Draft 2020-12) against the vendored ARD v0.91 entry schema (`ard-entry.schema.json`, its `ArdManifest` and `ArdEntry` definitions), followed by semantic checks the schema can't express. ARD requires only the `entries` array; other top-level members such as `specVersion` and `host` are transport-defined and ignored. Each check is recorded pass/fail with a message — a report card per catalog, stored in `verification_checks`.
 
-By default verification is deliberately lenient toward catalogs seen in the wild: the legacy `urn:ai:` NID, uppercase URN prefixes, Unicode-form IDN publishers, and an explicit `data: null` are accepted, while malformed `uri`/`date-time` values and an out-of-range `representativeQueries` count downgrade to warnings. Every deviation is documented in the vendored schema's `PROVENANCE.md`. Pass `--strict` to validate against the exact published spec schema instead, with format assertions enforced as errors.
+By default verification is deliberately lenient toward catalogs seen in the wild: the legacy `urn:ai:` NID, uppercase URN prefixes, Unicode-form IDN publishers, and an explicit `data: null` are accepted, and malformed `uri`/`date-time` values downgrade to warnings. Every deviation is documented in the vendored schema's `PROVENANCE.md`. Pass `--strict` to validate against the exact published spec schema instead, with format assertions enforced as errors.
 
 The rolled-up verdict is one of:
 
@@ -107,38 +107,38 @@ The rolled-up verdict is one of:
 -   **valid\_with\_warnings** — all error-severity checks passed; one or more warning-severity checks failed.
 -   **invalid** — at least one error-severity check failed (including schema validation itself).
 
-Identifiers use the URN grammar `urn:<nid>:<publisher>:<namespace...>:<name>`. `air` is the namespace identifier (NID) in the ARD spec draft; `ai` also appears on catalogs already published in the wild, so both `urn:air:` and `urn:ai:` are accepted.
+Identifiers use the ARD v0.91 URN grammar `urn:air:<publisher>:<name>[:<kind>]`. `<name>` may use `/` or `.` for structure (`urn:air:example.com:finance/trader`); `<kind>` is an optional single component (`urn:air:example.com:code-review:skill`). More than three components after `urn:air:` is invalid. The legacy `ai` NID also appears on catalogs already published in the wild, so lenient mode accepts `urn:ai:` too.
 
 | Check ID | Severity | What it means |
 | --- | --- | --- |
-| `schema.validation` | error | The document doesn't conform to the official ai-catalog.json JSON Schema. Failures are reported per leaf, with the instance location and detail. |
-| `catalog.spec_version` | error | `specVersion` must be exactly `"1.0"`. Skipped if schema validation already failed on this field. |
-| `identifier.unique` | error | No two entries share the same identifier, compared on the normalized parsed URN so case and encoding differences don't hide a duplicate. |
+| `schema.validation` | error | The document doesn't conform to the ARD entry schema's `ArdManifest` definition, which validates every entry as an `ArdEntry`. Failures are reported per leaf, with the instance location and detail. |
+| `identifier.unique` | error | No two entries share the same identifier. Identifiers are compared as complete strings, case-sensitively and without normalization (ARD Appendix C), so `urn:air:Example.com:a` and `urn:air:example.com:a` are different identifiers. |
 | `entry.value_or_reference` | error | Each entry has exactly one of `url` or `data` — not both, not neither. |
-| `urn.format` | error | The identifier parses as a well-formed ARD URN: `urn:air:` or `urn:ai:`, a publisher segment, zero or more namespace segments, and a mandatory name segment. |
+| `urn.format` | error | The identifier parses as a well-formed ARD URN: `urn:air:` or `urn:ai:`, a publisher domain, a name, and an optional kind, each component drawn from the characters RFC 8141 permits. |
 | `urn.publisher_matches` | warning | The URN's publisher segment shares a registrable domain (eTLD+1) with the domain the catalog was served from. May legitimately fail for aggregators publishing on behalf of others. |
 | `queries.count` | warning | Callable entries should list 2–5 `representativeQueries`. Not checked on container/pointer entries (nested catalogs, registries). |
-| `entry.media_type` | warning | The entry's `type` is a recognized ARD media type. The spec doesn't strictly enforce this, so an unrecognized type only warns. |
+| `entry.media_type` | warning | The entry's `type` is a media type ardvark recognizes (the ARD v0.91 standard types plus common artifact types) or a well-formed `application/*` extension type. ARD accepts any syntactically valid media type, so only a malformed type or an unrecognized non-`application` type warns. |
+| `entry.trust_identity` | error | An entry that carries a `trustManifest` must give its `identity`, the one member ARD requires. Checked in code because the published schema spells the property `TrustManifest` and so never enforces it. |
 
 Run it standalone against anything, local or remote — add `--strict` for exact spec conformance:
 
 ```bash
 ardvark verify ./my-catalog.json
-ardvark verify https://example.com/.well-known/ai-catalog.json
+ardvark verify https://example.com/.well-known/ard.json
 ardvark verify --strict ./my-catalog.json
 ```
 
 #### What failure looks like
 
-A failing report renders `✗` for failed error-severity checks and `!` for failed warnings. Here's a catalog whose entry identifier isn't a URN and whose media type is made up — note that semantic checks on a field the schema already rejected are skipped rather than double-reported:
+A failing report renders `✗` for failed error-severity checks and `!` for failed warnings. Here's a catalog whose entry identifier isn't a URN and whose media type has no subtype — note that semantic checks on a field the schema already rejected are skipped rather than double-reported:
 
 ```console
 $ ardvark verify ./broken.json
 ./broken.json
-  ✗ schema.validation          support-agent — at /entries/0/identifier: 'support-agent' does not match pattern '^urn:air:[a-zA-Z0-9.-]+(:[a-zA-Z0-9._-]+)+$'
+  ✗ schema.validation          support-agent — at /entries/0/identifier: 'support-agent' does not match pattern '^urn:air:[a-zA-Z0-9.-]+:(?:[a-zA-Z0-9._~!$&\'()*+,;=@/-]|%[0-9a-fA-F]{2})+(:(?:[a-zA-Z0-9._~!$&\'()*+,;=@/-]|%[0-9a-fA-F]{2})+)?$'
   ✓ identifier.unique          all entry identifiers are unique
   ! queries.count              support-agent — 0 representativeQueries present (recommended: 2-5)
-  ! entry.media_type           support-agent — type "application/x-agent" is not a recognized ARD media type (spec does not enforce this strictly)
+  ! entry.media_type           support-agent — type "x-agent" is not a syntactically valid media type
 verdict: invalid
 Error: verify: ./broken.json is invalid
 ```
@@ -228,11 +228,9 @@ This is the smallest catalog that passes every check, warnings included:
 
 ```json
 {
-  "specVersion": "1.0",
-  "host": { "displayName": "Example Inc" },
   "entries": [
     {
-      "identifier": "urn:air:example.com:agent:support",
+      "identifier": "urn:air:example.com:support-agent",
       "displayName": "Support Agent",
       "description": "Answers questions about Example Inc products.",
       "type": "application/a2a-agent-card+json",
@@ -246,17 +244,17 @@ This is the smallest catalog that passes every check, warnings included:
 }
 ```
 
-The moving parts: `specVersion` must be exactly `"1.0"`; each entry needs an [ARD URN](https://ardvark.no/docs.html#verification) identifier, a `displayName`, a media `type`, exactly one of `url` or `data`, and ideally 2–5 `representativeQueries` (fewer only warns, but indexers use them).
+The moving parts: ARD v0.91 requires only the `entries` array. Each entry needs an [ARD URN](https://ardvark.no/docs.html#verification) identifier (`urn:air:<your-domain>:<name>[:<kind>]`), a `displayName`, a media `type`, exactly one of `url` or `data`, and ideally 2–5 `representativeQueries` (fewer only warns, but indexers use them). Other top-level members are ignored by ARD; keep `specVersion` and `host` only if you also serve the file to AI Catalog consumers at `/.well-known/ai-catalog.json`. When entries may be read by generic JSON-LD tooling, such as in-page markup, give each one `"@context": "https://agenticresourcediscovery.org/context/v1"`.
 
 #### Exposing it
 
 Any one of the [discovery mechanisms](https://ardvark.no/docs.html#discovery) is enough; publishing through several gets you found by more crawler configurations:
 
-1.  Serve it at `/.well-known/ard.json`, and keep `/.well-known/ai-catalog.json` alongside it as an alias — both are checked by every probe, and older crawlers only know the second name.
+1.  Serve it at `/.well-known/ard.json`. That is the one path ARD v0.91 defines, and every conformant consumer fetches it. The predecessor `/.well-known/ai-catalog.json` is optional for consumers, so serve it as well only if you want crawlers written before v0.91 to find you.
 2.  Add an `Agentmap:` directive to `robots.txt`, pointing wherever the catalog actually lives:
 
     ```bash
-    Agentmap: https://example.com/.well-known/ai-catalog.json
+    Agentmap: https://example.com/.well-known/ard.json
     ```
 
 3.  Add a link tag to your pages — only found by spidering crawls, so don't make it your only mechanism:
@@ -270,44 +268,44 @@ Any one of the [discovery mechanisms](https://ardvark.no/docs.html#discovery) is
 Run the file through `ardvark verify` locally, and again against the live URL after deploying. It exits 1 on an `invalid` verdict, so it works as a CI gate. As a publisher, use `--strict`: ardvark's default is lenient about a few real-world quirks, but other ARD validators won't be — strict mode holds your catalog to the exact published spec schema:
 
 ```bash
-ardvark verify --strict ./ai-catalog.json
-ardvark verify --strict https://example.com/.well-known/ai-catalog.json
+ardvark verify --strict ./ard.json
+ardvark verify --strict https://example.com/.well-known/ard.json
 ```
 
 The failures seen most often on real published catalogs:
 
--   **`schema.validation` on unexpected fields** — the schema is strict where you'd least expect it: unknown keys at the catalog root or inside `host` are rejected (`additional properties 'generator' not allowed`), and `metadata` values must be scalars — a nested object fails with `at /entries/0/metadata/nested: validation failed`. Put custom extensions in `metadata` as flat string/number/boolean values.
--   **Unrecognized media types only warn** — an unknown entry `type` yields a `!` from `entry.media_type`, not an `✗`; the catalog can still roll up `valid_with_warnings`. Prefer the recognized types (e.g. `application/a2a-agent-card+json`, `application/mcp-server-card+json`, `application/ai-skill+md`).
+-   **Identifiers with too many components** — ARD v0.91 allows `urn:air:<publisher>:<name>[:<kind>]` and rejects anything with more than three components after `urn:air:`. The older namespace form `urn:air:example.com:tools:search:web` fails `schema.validation`; move the namespace into the name, as in `urn:air:example.com:tools/search/web`.
+-   **`schema.validation` on `metadata`** — extra members are allowed anywhere, but `metadata` values must be scalars: a nested object fails with `at /entries/0/metadata/nested: validation failed`. Put structured extensions in namespaced terms declared in the entry's `@context` instead.
+-   **Extension media types are fine** — ARD accepts any syntactically valid media type. A well-formed `application/*` type outside the standard list passes `entry.media_type`; only a malformed type or an unknown non-`application` type warns. Prefer the standard types where one fits (e.g. `application/a2a-agent-card+json`, `application/mcp-server-card+json`, `application/agent-skills+md`).
 -   **`urn.publisher_matches` mismatch** — a warning when the URN's publisher segment doesn't share a registrable domain with the serving host. Legitimate for aggregators publishing on behalf of others; for your own resources, make the publisher segment your own domain.
 
 #### A worked example: ardvark.no
 
-This site eats its own dog food — it publishes a catalog at [`/.well-known/ai-catalog.json`](https://ardvark.no/.well-known/ai-catalog.json) and an `Agentmap:` directive in [`robots.txt`](https://ardvark.no/robots.txt), and the catalog verifies clean:
+This site eats its own dog food — it publishes a manifest at [`/.well-known/ard.json`](https://ardvark.no/.well-known/ard.json) (mirrored at `/.well-known/ai-catalog.json`) and an `Agentmap:` directive in [`robots.txt`](https://ardvark.no/robots.txt), and the catalog verifies clean:
 
 ```console
-$ ardvark verify https://ardvark.no/.well-known/ai-catalog.json
-https://ardvark.no/.well-known/ai-catalog.json
+$ ardvark verify https://ardvark.no/.well-known/ard.json
+https://ardvark.no/.well-known/ard.json
   ✓ identifier.unique          all entry identifiers are unique
-  ✓ catalog.spec_version       specVersion is "1.0"
-  ✓ entry.value_or_reference   urn:air:ardvark.no:skill:ardvark-cli — exactly one of url or data is present
-  ✓ urn.format                 urn:air:ardvark.no:skill:ardvark-cli — identifier is a well-formed ARD URN
-  ✓ urn.publisher_matches      urn:air:ardvark.no:skill:ardvark-cli — URN publisher "ardvark.no" matches serving domain "ardvark.no"
-  ✓ queries.count              urn:air:ardvark.no:skill:ardvark-cli — 4 representativeQueries present (recommended: 2-5)
-  ✓ entry.media_type           urn:air:ardvark.no:skill:ardvark-cli — type "application/ai-skill+md" is a recognized ARD media type
-  ✓ entry.value_or_reference   urn:air:ardvark.no:tool:ardvark — exactly one of url or data is present
-  ✓ urn.format                 urn:air:ardvark.no:tool:ardvark — identifier is a well-formed ARD URN
-  ✓ urn.publisher_matches      urn:air:ardvark.no:tool:ardvark — URN publisher "ardvark.no" matches serving domain "ardvark.no"
-  ✓ queries.count              urn:air:ardvark.no:tool:ardvark — 3 representativeQueries present (recommended: 2-5)
-  ✓ entry.media_type           urn:air:ardvark.no:tool:ardvark — type "application/ai-skill" is a recognized ARD media type
-  ✓ entry.value_or_reference   urn:air:ardvark.no:mcp:ardvark — exactly one of url or data is present
-  ✓ urn.format                 urn:air:ardvark.no:mcp:ardvark — identifier is a well-formed ARD URN
-  ✓ urn.publisher_matches      urn:air:ardvark.no:mcp:ardvark — URN publisher "ardvark.no" matches serving domain "ardvark.no"
-  ✓ queries.count              urn:air:ardvark.no:mcp:ardvark — 3 representativeQueries present (recommended: 2-5)
-  ✓ entry.media_type           urn:air:ardvark.no:mcp:ardvark — type "application/mcp-server-card+json" is a recognized ARD media type
+  ✓ entry.value_or_reference   urn:air:ardvark.no:ardvark-cli:skill — exactly one of url or data is present
+  ✓ urn.format                 urn:air:ardvark.no:ardvark-cli:skill — identifier is a well-formed ARD URN
+  ✓ urn.publisher_matches      urn:air:ardvark.no:ardvark-cli:skill — URN publisher "ardvark.no" matches serving domain "ardvark.no"
+  ✓ queries.count              urn:air:ardvark.no:ardvark-cli:skill — 4 representativeQueries present (recommended: 2-5)
+  ✓ entry.media_type           urn:air:ardvark.no:ardvark-cli:skill — type "application/agent-skills+md" recognized as skill (format: markdown)
+  ✓ entry.value_or_reference   urn:air:ardvark.no:ardvark:tool — exactly one of url or data is present
+  ✓ urn.format                 urn:air:ardvark.no:ardvark:tool — identifier is a well-formed ARD URN
+  ✓ urn.publisher_matches      urn:air:ardvark.no:ardvark:tool — URN publisher "ardvark.no" matches serving domain "ardvark.no"
+  ✓ queries.count              urn:air:ardvark.no:ardvark:tool — 3 representativeQueries present (recommended: 2-5)
+  ✓ entry.media_type           urn:air:ardvark.no:ardvark:tool — type "text/html" recognized as generic (format: html)
+  ✓ entry.value_or_reference   urn:air:ardvark.no:ardvark:mcp — exactly one of url or data is present
+  ✓ urn.format                 urn:air:ardvark.no:ardvark:mcp — identifier is a well-formed ARD URN
+  ✓ urn.publisher_matches      urn:air:ardvark.no:ardvark:mcp — URN publisher "ardvark.no" matches serving domain "ardvark.no"
+  ✓ queries.count              urn:air:ardvark.no:ardvark:mcp — 3 representativeQueries present (recommended: 2-5)
+  ✓ entry.media_type           urn:air:ardvark.no:ardvark:mcp — type "application/mcp-server-card+json" recognized as mcp-server (format: json)
 verdict: valid
 ```
 
-Three entries — a SKILLS.md skill, a docs page, and an MCP server card — each with a matching publisher URN and 2–5 representative queries. Steal the pattern.
+Three entries — a SKILLS.md skill, a docs page, and an MCP server card — each with a matching publisher URN in `<name>:<kind>` form, the ARD base context, and 2–5 representative queries. Steal the pattern.
 
 ## Programmatic use
 
@@ -582,11 +580,10 @@ ardvark verify <path|url> [flags]
 $ ardvark verify ./my-catalog.json
 ./my-catalog.json
   ✓ identifier.unique          all entry identifiers are unique
-  ✓ catalog.spec_version       specVersion is "1.0"
-  ✓ entry.value_or_reference   urn:air:example.com:agent:support — exactly one of url or data is present
-  ✓ urn.format                 urn:air:example.com:agent:support — identifier is a well-formed ARD URN
-  ! queries.count              urn:air:example.com:agent:support — 0 representativeQueries present (recommended: 2-5)
-  ✓ entry.media_type           urn:air:example.com:agent:support — type "application/a2a-agent-card+json" is a recognized ARD media type
+  ✓ entry.value_or_reference   urn:air:example.com:support-agent — exactly one of url or data is present
+  ✓ urn.format                 urn:air:example.com:support-agent — identifier is a well-formed ARD URN
+  ! queries.count              urn:air:example.com:support-agent — 0 representativeQueries present (recommended: 2-5)
+  ✓ entry.media_type           urn:air:example.com:support-agent — type "application/a2a-agent-card+json" recognized as a2a-agent (format: json)
 verdict: valid_with_warnings
 ```
 

@@ -18,9 +18,9 @@ Publishers advertise their AI agents, MCP servers, and skills in an `ai-catalog.
 ## Features
 
 - **Domain harvesting** — crawl from seed URLs or URL lists, follow anchors to collect hosts, then probe each host once
-- **Web ARD discovery** — `/.well-known/ard.json` (falling back to the legacy `/.well-known/ai-catalog.json`), `Agentmap:` directives in robots.txt, `<link rel="ard">` / `<link rel="ai-catalog">` tags, and ARD catalogs embedded inline as `<script type="application/ld+json">`. DNS Service Binding discovery is not implemented.
-- **Full catalog resolution** — recurses into nested catalogs, fetches referenced artifact documents (agent cards, MCP server cards), and harvests discovered registries via `POST /search`, including registry referrals
-- **Spec verification** — official JSON Schema plus seven semantic checks (URN grammar, value-or-reference exclusivity, query counts, …), each recorded pass/fail with a message; lenient by default toward real-world catalogs, with `verify --strict` for the exact published spec
+- **Web ARD discovery** — `/.well-known/ard.json` (falling back to the legacy `/.well-known/ai-catalog.json`), `Agentmap:` directives in robots.txt, `<link rel="ard">` / `<link rel="ai-catalog">` tags, and ARD manifests or standalone entries embedded inline as `<script type="application/ld+json">`. DNS Service Binding discovery is not implemented.
+- **Full catalog resolution** — recurses into nested catalogs, fetches referenced artifact documents (agent cards, MCP server cards), and harvests discovered registries via `GET /agents` (when offered) and `POST /search`, including registry referrals
+- **Spec verification** — the official ARD v0.91 entry schema (`ArdManifest`/`ArdEntry`) plus semantic checks (URN grammar, value-or-reference exclusivity, query counts, …), each recorded pass/fail with a message; lenient by default toward real-world catalogs, with `verify --strict` for the exact published spec
 - **Bootstrap seeding** — fill the frontier from Certificate Transparency logs, crt.sh, the Tranco top list, GitHub code search, the MCP registry, curated awesome-lists, or Common Crawl domain ranks (`ardvark seed ct|crtsh|tranco|github|mcp|curated|commoncrawl`)
 - **Swappable storage** — SQLite by default; MySQL and Postgres via one config key; append-only JSONL event log alongside
 - **Agent-ready** — `--json` on operational and query commands, plus an embedded stdio MCP server (`ardvark mcp`) that can crawl, search, and read indexed catalogs and entries
@@ -189,14 +189,14 @@ Invalid catalogs are stored too, flagged `invalid` — "found but broken" is use
 
 A catalog's verdict is `valid`, `valid_with_warnings`, or `invalid`, rolled up from:
 
-1. JSON Schema validation against the official ARD schema (Draft 2020-12)
-2. Semantic checks the schema can't express — errors: `specVersion == "1.0"`, exactly one of `url`/`data` per entry, URN grammar (`urn:air:` or `urn:ai:` `<publisher>:<namespace>:<name>`), unique identifiers; warnings: URN publisher matching the serving domain, 2–5 representative queries, recognized media types
+1. JSON Schema validation against the official ARD v0.91 entry schema (Draft 2020-12): the document as an `ArdManifest`, each entry as an `ArdEntry`. Only `entries` is required; other top-level members such as `specVersion` and `host` are ignored.
+2. Semantic checks the schema can't express — errors: exactly one of `url`/`data` per entry, URN grammar (`urn:air:<publisher>:<name>[:<kind>]`, with the legacy `urn:ai:` accepted in lenient mode), unique identifiers (exact, case-sensitive comparison), `trustManifest.identity` present when a `trustManifest` is; warnings: URN publisher matching the serving domain, 2–5 representative queries, a malformed or unrecognized non-`application` media type
 
 Run it standalone against anything:
 
 ```sh
 ardvark verify ./my-catalog.json
-ardvark verify https://example.com/.well-known/ai-catalog.json
+ardvark verify https://example.com/.well-known/ard.json
 ```
 
 ardvark.no publishes its own `ai-catalog.json` and dogfoods the CLI as an agent skill — see [SKILLS.md](SKILLS.md). The catalog also carries a server card for `ardvark mcp` at [`/.well-known/ardvark-mcp.json`](https://ardvark.no/.well-known/ardvark-mcp.json).

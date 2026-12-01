@@ -52,7 +52,7 @@ func New(configPath, version string) *Server {
 	mcp.AddTool(s.srv, &mcp.Tool{
 		Name:        "ardvark_probe",
 		Annotations: toolAnnotations("Probe ARD hosts", false, false, false, true),
-		Description: "Probe hosts directly for ARD (Agentic Resource Discovery) ai-catalog.json documents " +
+		Description: "Probe hosts directly for ARD (Agentic Resource Discovery) manifests (ard.json, then the predecessor ai-catalog.json) " +
 			"via the well-known path and robots.txt Agentmap directives, recording results to the database. " +
 			"Use this to check specific hosts without HTML spidering. Makes a few polite HTTP requests per " +
 			"host; typically a couple of seconds per host, longer for unreachable ones (network timeouts).",

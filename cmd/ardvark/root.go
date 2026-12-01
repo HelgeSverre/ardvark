@@ -31,8 +31,8 @@ var jsonOut bool
 // their own files' init() functions.
 var rootCmd = &cobra.Command{
 	Use:           "ardvark",
-	Short:         "Crawl the web for ARD ai-catalog.json documents",
-	Long:          "ardvark discovers Agentic Resource Discovery (ARD) ai-catalog.json documents on the web, verifies them against the spec, and records every discovered agentic resource to a database and a JSONL event log.",
+	Short:         "Crawl the web for ARD manifests (ard.json and ai-catalog.json)",
+	Long:          "ardvark discovers Agentic Resource Discovery (ARD) manifests (ard.json and the predecessor ai-catalog.json) on the web, verifies them against the spec, and records every discovered agentic resource to a database and a JSONL event log.",
 	SilenceUsage:  true,
 	SilenceErrors: true,
 	Version:       version,
