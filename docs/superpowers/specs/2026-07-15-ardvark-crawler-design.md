@@ -229,6 +229,7 @@ Per catalog, in order, all results recorded to `verification_checks`:
 | `entry.trust_identity` | error | a `trustManifest` must carry `identity` (§4.5; the published schema misspells the property, so this is checked in code) |
 | `urn.publisher_matches` | warning | URN publisher domain ≠ serving domain (legit for aggregators, flagged) |
 | `queries.count` | warning | 2–5 `representativeQueries` recommended |
+| `entry.trust_identity_type` | warning | `trustManifest.identity` must be a JSON string (an object, array, number or boolean warns); the schema requires a string, and ard-spec PR #116 makes it enforce that |
 | `entry.media_type` | warning | malformed media type, or an unrecognized non-`application` type (well-formed `application/*` extension types pass) |
 
 4. **Verdict roll-up:** any failed error-severity check → `invalid`; only

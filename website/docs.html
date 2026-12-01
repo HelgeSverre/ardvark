@@ -507,6 +507,7 @@ ardvark export --format jsonl --out resources.jsonl">copy</button>
           <tr><td><code>queries.count</code></td><td>warning</td><td>Callable entries should list 2–5 <code>representativeQueries</code>. Not checked on container/pointer entries (nested catalogs, registries).</td></tr>
           <tr><td><code>entry.media_type</code></td><td>warning</td><td>The entry's <code>type</code> is a media type ardvark recognizes (the ARD v0.91 standard types plus common artifact types) or a well-formed <code>application/*</code> extension type. ARD accepts any syntactically valid media type, so only a malformed type or an unrecognized non-<code>application</code> type warns.</td></tr>
           <tr><td><code>entry.trust_identity</code></td><td>error</td><td>An entry that carries a <code>trustManifest</code> must give its <code>identity</code>, the one member ARD requires. Checked in code because the published schema spells the property <code>TrustManifest</code> and so never enforces it.</td></tr>
+          <tr><td><code>entry.trust_identity_type</code></td><td>warning</td><td>The <code>identity</code> must be a JSON string (a SPIFFE ID, DID, or HTTPS URI), not an object or other type. The schema requires a string but cannot enforce it for the same reason; once the upstream fix (ard-spec PR #116) lands, a non-string identity fails schema validation.</td></tr>
         </tbody>
       </table>
       <p>Run it standalone against anything, local or remote — add <code>--strict</code> for exact spec conformance:</p>

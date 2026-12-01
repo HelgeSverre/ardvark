@@ -44,7 +44,11 @@ manifest as `ArdManifest` and each entry as `ArdEntry`.
 CDDL, and published entries all use `trustManifest`. As a result the schema
 never applies `TrustManifest.required: ["identity"]` to real entries. ardvark
 enforces §4.5's `trustManifest.identity` requirement in code with the
-`entry.trust_identity` check, as the upstream conformance tool also does.
+`entry.trust_identity` check, as the upstream conformance tool also does,
+and warns on a non-string identity with `entry.trust_identity_type`.
+ards-project/ard-spec PR #116 (approved, not merged on 2026-12-01) fixes
+the property name; after re-vendoring, a non-string identity fails schema
+validation, and `entry.trust_identity_type` can be removed.
 `TestSchema_MatchesGoTypes` maps the spelling explicitly so a fix upstream
 shows up as a test failure to clean up.
 

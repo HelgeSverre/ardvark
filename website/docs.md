@@ -119,6 +119,7 @@ Identifiers use the ARD v0.91 URN grammar `urn:air:<publisher>:<name>[:<kind>]`.
 | `queries.count` | warning | Callable entries should list 2–5 `representativeQueries`. Not checked on container/pointer entries (nested catalogs, registries). |
 | `entry.media_type` | warning | The entry's `type` is a media type ardvark recognizes (the ARD v0.91 standard types plus common artifact types) or a well-formed `application/*` extension type. ARD accepts any syntactically valid media type, so only a malformed type or an unrecognized non-`application` type warns. |
 | `entry.trust_identity` | error | An entry that carries a `trustManifest` must give its `identity`, the one member ARD requires. Checked in code because the published schema spells the property `TrustManifest` and so never enforces it. |
+| `entry.trust_identity_type` | warning | The `identity` must be a JSON string (a SPIFFE ID, DID, or HTTPS URI), not an object or other type. The schema requires a string but cannot enforce it for the same reason; once the upstream fix (ard-spec PR #116) lands, a non-string identity fails schema validation. |
 
 Run it standalone against anything, local or remote — add `--strict` for exact spec conformance:
 
