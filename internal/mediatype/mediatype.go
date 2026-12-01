@@ -103,6 +103,7 @@ var kindByFullType = map[string]Kind{
 	"application/ai-catalog":       KindCatalog,
 	"application/ai-registry":      KindRegistry,
 	"application/json":             KindGeneric,
+	"application/openapi":          KindGeneric,
 	"application/vnd.oai.openapi":  KindGeneric,
 	"application/linkset":          KindGeneric,
 	"text/markdown":                KindGeneric,
