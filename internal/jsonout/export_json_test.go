@@ -5,6 +5,7 @@ import (
 	"math/rand"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 // nastyStrings covers every branch of appendJSONString: quotes, backslashes,
@@ -33,8 +34,24 @@ func TestAppendJSONString_MatchesEncodingJSON(t *testing.T) {
 			t.Fatalf("json.Marshal(%q): %v", s, err)
 		}
 		got := appendJSONString(nil, s)
-		if string(got) != string(want) {
-			t.Errorf("appendJSONString(%q)\n got %s\nwant %s", s, got, want)
+		if utf8.ValidString(s) {
+			if string(got) != string(want) {
+				t.Errorf("appendJSONString(%q)\n got %s\nwant %s", s, got, want)
+			}
+			return
+		}
+		// encoding/json writes invalid UTF-8 as "\ufffd" up to Go 1.26 and
+		// as a raw U+FFFD from Go 1.27. Both decode to the same string, so
+		// compare the decoded values for invalid input.
+		var gotS, wantS string
+		if err := json.Unmarshal(got, &gotS); err != nil {
+			t.Fatalf("appendJSONString(%q) produced invalid JSON %s: %v", s, got, err)
+		}
+		if err := json.Unmarshal(want, &wantS); err != nil {
+			t.Fatalf("json.Unmarshal(%s): %v", want, err)
+		}
+		if gotS != wantS {
+			t.Errorf("appendJSONString(%q) decodes to %q, want %q", s, gotS, wantS)
 		}
 	}
 
@@ -77,9 +94,13 @@ func TestAppendRowJSON_MatchesEncodingJSON(t *testing.T) {
 		if err != nil {
 			t.Fatalf("json.Marshal: %v", err)
 		}
+		// Go 1.27 encoding/json writes invalid UTF-8 as a raw U+FFFD instead
+		// of "\ufffd". These rows contain no literal U+FFFD, so mapping it
+		// back gives the Go 1.26 form that appendRowJSON produces.
+		wantS := strings.ReplaceAll(string(want), "\uFFFD", `\ufffd`)
 		got := appendRowJSON(nil, &r)
-		if string(got) != string(want)+"\n" {
-			t.Errorf("row %d:\n got %s\nwant %s\\n", i, got, want)
+		if string(got) != wantS+"\n" {
+			t.Errorf("row %d:\n got %s\nwant %s\\n", i, got, wantS)
 		}
 	}
 }
