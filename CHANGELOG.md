@@ -6,6 +6,36 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-01
+
+### Added
+
+- `humanshot.dev` in the adopter seed list (`seeds/adopters.txt`).
+
+### Fixed
+
+- `ardvark verify` no longer warns on `application/openapi+json` and
+  `application/openapi+yaml` entries. The media type classifier now treats
+  the `application/openapi` base as a generic artifact, like the vendor form
+  `application/vnd.oai.openapi`.
+- The `internal/jsonout` encoder tests pass on Go 1.27. Go 1.27
+  `encoding/json` writes invalid UTF-8 as a raw U+FFFD instead of the
+  `\ufffd` escape, and the tests compared bytes. Export output is unchanged.
+
+### Changed
+
+- Dependencies: `github.com/modelcontextprotocol/go-sdk` 1.7.0 → 1.9.0,
+  `golang.org/x/net` 0.57.0 → 0.63.0, `golang.org/x/text` 0.40.0 → 0.44.0,
+  `golang.org/x/time` 0.15.0 → 0.16.0, `gorm.io/driver/postgres` 1.6.0 →
+  1.6.3, `github.com/google/certificate-transparency-go` 1.3.3 → 1.4.0,
+  `github.com/santhosh-tekuri/jsonschema/v6` 6.0.2 → 6.0.3.
+- MCP resource read errors that carry no code are now sent as JSON-RPC
+  `-32603` (internal error) instead of code `0`, following go-sdk 1.9.0.
+
+### Upgrading
+
+- No operator action. No schema migration and no change in request volume.
+
 ## [0.7.0] - 2026-08-01
 
 ### Added
@@ -383,7 +413,8 @@ First release.
   with live per-host result rows and a JSON config validated with friendly
   error messages.
 
-[Unreleased]: https://github.com/helgesverre/ardvark/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/helgesverre/ardvark/compare/v0.7.1...HEAD
+[0.7.1]: https://github.com/helgesverre/ardvark/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/helgesverre/ardvark/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/helgesverre/ardvark/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/helgesverre/ardvark/compare/v0.4.1...v0.5.0
